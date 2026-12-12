@@ -7,6 +7,7 @@ import "./management.css";
 interface TaskRecord {
   id: string;
   revision?: number;
+  attention?: boolean;
   goal: string;
   project: string;
   project_source?: string;
@@ -117,6 +118,7 @@ interface Recommendation {
   unnecessary_review_check_seconds?: number | null;
 }
 interface TaskDetail {
+  resume?: string;
   resume_packet?: ResumePacket | null;
   goal_mode?: GoalProgress | null;
   katakuri_goal?: GoalProgress | null;
@@ -755,7 +757,12 @@ function GoalPanel({
             if (
               await mutate(
                 endpoint + "/input",
-                { task_id: taskId, criterion, evidence: input, ...(projectGoal ? { extension } : {}) },
+                {
+                  task_id: taskId,
+                  criterion,
+                  evidence: input,
+                  ...(projectGoal ? { extension } : {}),
+                },
                 "근거를 저장했습니다. 워크플로 실행을 누르면 이어갑니다.",
               )
             )
@@ -778,8 +785,13 @@ function GoalPanel({
           {projectGoal && (
             <label>
               근거 형식
-              <select value={extension} onChange={(e) => setFormat(e.target.value)}>
-                {formats.map((value) => <option key={value}>{value}</option>)}
+              <select
+                value={extension}
+                onChange={(e) => setFormat(e.target.value)}
+              >
+                {formats.map((value) => (
+                  <option key={value}>{value}</option>
+                ))}
               </select>
             </label>
           )}
@@ -937,8 +949,10 @@ function ResumeOverview({
     <section className="mg-block" aria-label="작업 재개 정보">
       <h3>{packet.goal}</h3>
       <p className="mg-path">{task.project}</p>
-      <h4>다음 행동</h4>
-      <p>{packet.next_action.text}</p>
+      <div className="mg-next">
+        <h4>다음 행동</h4>
+        <p>{packet.next_action.text}</p>
+      </div>
       <h4>남은 조건 · {criteria.length}개</h4>
       {criteria.length > 0 ? (
         <ResumeRows rows={rows} more="나머지 조건" />
@@ -992,6 +1006,31 @@ function ResumeOverview({
   );
 }
 
+function CopyResume({ command }: { command: string }) {
+  const [result, setResult] = useState<"copied" | "manual" | null>(null);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(command);
+      setResult("copied");
+    } catch {
+      setResult("manual");
+    }
+  }
+  return (
+    <div className="mg-resume-command">
+      <button type="button" onClick={copy}>
+        재개 조회 명령 복사
+      </button>
+      {result && (
+        <span role="status">
+          {result === "copied" ? "복사했습니다." : "직접 복사하세요."}
+        </span>
+      )}
+      {result === "manual" && <code>{command}</code>}
+    </div>
+  );
+}
+
 function TaskDetails({
   data,
   writable,
@@ -1021,7 +1060,14 @@ function TaskDetails({
     <article className="mg-task" aria-label="선택한 작업 상세">
       <div className="mg-title">
         <code>{t.id}</code>
-        <span>{label(t.status)}</span>
+        <span
+          className={t.hold || t.status === "blocked" ? "mg-attention" : ""}
+        >
+          {label(t.hold ? "held" : t.status)}
+        </span>
+        {fresh && data.resume && (
+          <CopyResume key={data.resume} command={data.resume} />
+        )}
       </div>
       {packet ? (
         <ResumeOverview packet={packet} task={t} />
@@ -1438,6 +1484,10 @@ function Workspace({
   const allJobs = snapshot?.jobs || [];
   const jobs = allJobs.filter((job) => !project || visible.has(job.task_id));
   const knownJobs = new Set(jobs.map((j) => j.id));
+  const heldTasks = new Set(tasks.filter((t) => t.hold).map((t) => t.id));
+  const activeJobs = new Set(
+    allJobs.filter((j) => active(j.status)).map((j) => j.task_id),
+  );
   const rows: Job[] = [...jobs];
   for (const run of executions || []) {
     if (run.job_id && knownJobs.has(run.job_id)) continue;
@@ -1513,10 +1563,8 @@ function Workspace({
         {rows.length ? (
           <ul className="mg-jobs">
             {rows.slice(0, 25).map((j) => {
-              const held = tasks.some((t) => t.id === j.task_id && t.hold);
-              const duplicate = allJobs.some(
-                (other) => other.task_id === j.task_id && active(other.status),
-              );
+              const held = heldTasks.has(j.task_id);
+              const duplicate = activeJobs.has(j.task_id);
               return (
                 <li key={j.source + ":" + j.id}>
                   <div className="mg-title">

@@ -5,8 +5,10 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const options = {
   absWorkingDir: root,
-  entryPoints: ["frontend/mission/main.tsx"],
-  outfile: "agent_workflow/static/mission.js",
+  entryPoints: {mission: "frontend/mission/main.tsx"},
+  outdir: "agent_workflow/static",
+  splitting: true,
+  chunkNames: "mission-[name]",
   bundle: true,
   format: "esm",
   platform: "browser",

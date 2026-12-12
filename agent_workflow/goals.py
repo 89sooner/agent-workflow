@@ -20,7 +20,7 @@ from .usage import ensure_call_budget, reconcile_pending, remaining
 from .workspaces import create_from_profile, prepare
 
 from .goal_policy import (
-    KATAKURI_INSTRUCTIONS, KATAKURI_SCOPE, PROJECT_SCOPE, check_checkout, digest, kind, policy, state, state_key,
+    KATAKURI_INSTRUCTIONS, KATAKURI_SCOPE, PROJECT_SCOPE, check_checkout, digest, kind, policy, state,
 )
 
 STEP_SCHEMA = {

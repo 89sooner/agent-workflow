@@ -6,6 +6,7 @@ export interface Task {
   owner?: string;
   reviewer?: string;
   hold?: unknown;
+  attention?: boolean;
   updated_at?: string;
 }
 export interface Actor {

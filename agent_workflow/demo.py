@@ -1,5 +1,4 @@
 """A local, explicitly labeled demonstration with a real bare Git remote and deployment."""
-from pathlib import Path
 import sys
 
 from .core import WorkflowError, complete, create_task, git

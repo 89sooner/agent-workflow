@@ -8,6 +8,7 @@
 |---|---|
 | 처음 설치하고 로컬 데모 확인 | [설치와 첫 확인](#setup) |
 | Katakuri에 최종 목표를 맡기거나 같은 목표 재개 | [목표 등록](KATAKURI_GOAL.ko.md#web) · [근거 제출과 예산 조정](KATAKURI_GOAL.ko.md#resume) |
+| 작업 ID 없이 이어서 진행할 항목 찾기 | [작업 찾기와 자동 ID](#pickup) |
 | 오늘 작업을 닫고 다른 에이전트로 이어가기 | [등록 없는 세션](#sessions) |
 | 어떤 검사를 붙일지 결정하고 작업 등록 | [프로필과 추천](#profiles) |
 | 대화형으로 진행하거나 두 에이전트에게 맡기기 | [구현·검사·리뷰](#execution) |
@@ -53,7 +54,7 @@ agent-workflow --home "$trial_state" release-status DEMO-RELEASE
 |---|---|
 | 프로젝트 | 대상 Git 작업 트리. `--project`는 작업 내용을 읽거나 검사할 위치다. 격리 작업은 생성된 worktree 경로를 사용한다. |
 | 상태 홈 또는 원장 | `--home PATH` → `AGENT_WORKFLOW_HOME` → `~/.local/state/agent-workflow` 순으로 정한다. 전역 옵션인 `--home`은 하위 명령 **앞**에 둔다. 홈이 다르면 같은 작업 ID도 다른 작업이다. |
-| 작업 ID | 목표·완료 조건·검사·리뷰를 묶는 원장의 ID. `create` 때 지정하거나 `start`로 생성한다. |
+| 작업 ID | 목표·완료 조건·검사·리뷰를 묶는 원장의 ID. `create`, `goal create`, `katakuri-goal create`에서 생략하면 자동 생성한다. `start`도 자동 생성한다. |
 | 실행 ID | `queue`가 반환하는 `id`. `jobs`에서 찾고 `stop`, `cancel`, `resume`에 전달한다. 작업 하나에 재시도 이력이 여러 개일 수 있다. |
 | 추천 ID | `recommend-checks --record`가 완료된 추천에 발급하는 `REC-…` 값. 추천 원장 안에서 작업에 연결한다. |
 | 측정 ID | `pickup --measure` 또는 `resume-time start/start-close`가 생성하는 `tm-…` 값. 같은 상태 홈에서 확인·중단한다. |
@@ -77,9 +78,44 @@ Git 저장소 또는 하위 디렉터리에서 실행한다. 다른 위치에 �
 - **재개**는 마지막 메모의 존재 여부 `found`, 현재 Git 상태, 기존 `agent-context` 인계 색인·요약·할 일 문서, 최근 등록 작업을 보여준다. 메모의 경로 상태 비교는 이름과 Git 상태 코드를 사용한다. 내용 차이는 `git diff`로 읽는다. 이에 비해 등록 작업의 검사 증거는 파일 내용과 참조 문서도 비교한다. [검증 결과 해석](#execution)
 - 이 경량 메모에는 직접 입력한 요약과 다음 행동이 들어간다. 호스트의 전체 대화 내보내기나 기존 프로젝트의 인계 패키지가 필요한 경우 해당 도구의 절차도 사용한다.
 
+<a id="pickup"></a>
+
+### 작업 ID 없이 찾기
+
+작업하던 Git 폴더에서 실행한다. 첫 명령은 작업과 프로필을 찾는다. 둘째 명령은 목표 원문이 정확히 일치하는 항목만 찾는다.
+
+```bash
+agent-workflow pickup --compact
+agent-workflow pickup --compact --goal '모바일에서 검사 결과 보기'
+```
+
+`guidance.action`을 먼저 읽는다. 명령이 있으면 `guidance.command`로 해당 원장의 현재 정보를 확인한다.
+명령은 조회만 수행한다. 등록·모델 호출·큐 실행은 별도 동작이다.
+
+| 값 | 다음 행동 |
+|---|---|
+| `inspect_task` | 같은 작업 트리와 브랜치의 미완료 후보가 한 건이다. 요청한 목표가 맞으면 재개 정보를 읽는다. |
+| `inspect_worktree` | 원본에서 만든 격리 작업 폴더에 미완료 후보가 있다. 반환한 `project`와 그 작업의 검증 근거를 확인한다. |
+| `inspect_execution` | 이미 큐에 있거나 실행 기록이 남아 있다. `queued`는 실행 대기, `running`은 컨트롤러 생존 확인, `unknown`은 생존 미확인이다. 중복 실행 전에 작업 상세와 대기열을 확인한다. |
+| `choose_task` | 원장·목표·작업 경로를 대조한다. 최근 시각만으로 대상을 고르지 않는다. |
+| `check_ledgers` | `unavailable_ledgers`의 연결 정보를 확인한다. 누락된 원장에 같은 작업이 있을 수 있다. |
+| `read_note` | 현재 브랜치의 마지막 인계 메모와 실제 변경을 대조한다. |
+| `inspect_history` | 완료 이력을 확인한다. 추가 구현·검증이 필요하면 새 작업으로 등록한다. |
+| `no_match` | 목표를 바꾸어 표현했다면 `--goal` 없이 다시 찾는다. 새 작업은 `profiles`와 `registration`에서 저장된 설정을 확인한다. |
+
+`registered_tasks`는 현재 폴더·브랜치에서 미완료 우선으로 최대 5건을 보여준다.
+`related_worktrees`는 이 원본에서 만든 별도 작업 폴더를 최대 5건 보여준다.
+기본은 미완료만, 목표 원문으로 찾으면 같은 목표의 완료 이력도 포함한다.
+각각 `more_registered_tasks`, `more_related_worktrees`가 참이면 다른 기록도 있다.
+동일 ID가 여러 원장에 있으면 항상 `ledger`와 ID를 함께 사용한다.
+
+`--compact`는 전체 코드 지문과 검증 근거를 계산하지 않는다. 지문 대조에는 일반 `pickup` 또는
+`resume-view ID`를 사용한다. `--classic`은 기존 최신순 형식이다. 측정할 때는 `--compact`를 빼고
+`--measure`를 사용한다. 격리 작업의 근거는 그 폴더에서 다시 관측한다.
+
 ### 관제실과 다음 세션에서 같은 작업 이어가기
 
-관제실에서 **작업 상세 → 작업 재개 정보**를 연다. 현재 목표, 다음 행동, 남은 조건, 유효한 근거,
+관제실에서 작업을 선택하고 **작업·실행 관리**를 연다. **재개 조회 명령 복사**로 원장과 ID가 포함된 명령을 전달할 수 있다. 현재 목표, 다음 행동, 남은 조건, 유효한 근거,
 확인할 사항과 허용 범위가 표시된다. 조건을 누르면 원래 계약으로 이동하고, 근거를 펼치면 같은 원장의 영수증을 읽을 수 있다.
 
 다음 모델 세션은 작업 폴더에서 `agent-workflow pickup`을 실행하고 요청한 목표에 해당하는
@@ -187,6 +223,11 @@ agent-workflow recommendation report --profile aw-dev
 
 ### 작업 공간과 등록 방식
 
+새 작업 ID를 미리 정할 필요는 없다. 예를 들어 `agent-workflow create --profile aw-dev --goal '모바일에서 검사 결과 보기' --criterion '390px 화면에서 가로 스크롤 없이 읽을 수 있다'`로 등록한다.
+등록 응답의 `id`와 `resume`을 보관한다. 연결된 프로젝트의 `start` 응답에서는 `task.id`와 `resume`을 사용한다.
+`dashboard_path`는 원장을 조회할 수 있는 서버 주소 뒤에 붙이는 상대 경로다.
+등록 응답을 잃었으면 같은 명령을 반복하기 전에 `pickup --compact --goal`로 기존 작업을 찾는다.
+
 ```bash
 agent-workflow create HANDOFF-01 --profile aw-dev --no-isolate --check-group handoff \
   --goal '재개 시 변경된 코드의 검사 상태를 표시한다.' \
@@ -225,6 +266,8 @@ agent-workflow start '인계 문서의 링크를 확인한다.' --project . --ch
 <a id="execution"></a>
 
 ## 4. 구현·검사·리뷰와 증거 해석
+
+에이전트가 `check`, `run`, `goal run` 등의 JSON 결과를 읽을 때는 종료 코드와 표준 출력을 함께 확인한다. 진행 로그와 검사 재시도 안내는 표준 오류로 나온다. 두 스트림을 합치면 JSON을 직접 읽을 수 없다. 대기열 로그에서는 두 스트림을 함께 볼 수 있다.
 
 | 단계 | 대화형 진행 | 자동 진행 |
 |---|---|---|
@@ -349,7 +392,7 @@ Git이 무시하는 파일도 등록된 경로의 내용과 존재 여부가 지
 | 화면 | 할 수 있는 일 |
 |---|---|
 | `/` · `/mission` React 실행 관제실 | 에이전트 활동, 단계 그래프, 상세 근거, 3D·목록·이력 재생. 같은 화면에서 작업 등록, 추천 선택, 실행 제어와 대기열 조회 |
-| `/overview` 통합 | 프로젝트별 관리 작업과 네이티브 세션을 함께 찾고 연결 상태·진단·확인 요청을 탐색 |
+| `/overview` 통합 | [프로젝트별 관리 작업과 일상 세션을 함께 검색하고 보류·확인 요청을 먼저 확인](OBSERVATORY_REL01_USAGE.ko.md#monitor) |
 | `/sessions` 일상 세션 | 프로젝트·공급자·상태 필터, 부모/하위 세션, 마지막 수신 시각, 결과 근거, 북마크·기간별 통계 확인 |
 
 **웹에서 작업 등록.** 관리 서버의 상단 **새 작업 등록**에서 프로필·작업 목표·완료 조건을 입력한다. 다른 원장을 선택한 상태에서는 **관리 원장에서 새 작업 등록**이 기본 원장으로 전환하고 등록 창을 연다. 현재 원장은 **작업 원장 / 연결**에서 확인한다. 관측 전용 서버에는 **조회 전용 서버**가 표시된다. 이 WSL에서 작업 등록이 필요하면 8776 관리 서버를 연다.
@@ -399,7 +442,7 @@ Git이 무시하는 파일도 등록된 경로의 내용과 존재 여부가 지
 |---|---|
 | 설치·시범 | `doctor` 실행 파일·버전 확인, `demo-setup` 로컬 시범 원격과 작업 준비 |
 | 경량 세션 | `close-session` 마감, `pickup` 인계·검증 결과 조회, `resume-time start/start-close/finish/abandon/report` 재개·마감 시간 측정, `patterns` 입력 이력 집계 |
-| 작업·연결 | `create` 명시 ID 등록, `connect` 프로젝트·원장·프로필 연결, `start` 자동 ID 등록, `list` 작업 목록, `show` 작업과 현재 증거 조회 |
+| 작업·연결 | `create` 지정 또는 자동 ID 등록, `connect` 프로젝트·원장·프로필 연결, `start` 자동 ID 등록, `list` 작업 목록, `show` 작업과 현재 증거 조회 |
 | 검사 계획 | `profile save/show/list/checks` 설정 저장·조회·검사 미리보기, `recommend-checks` 변경 기반 검사 묶음 추천, `recommendation show/feedback/report` 추천·작업 연결 및 실측 집계, `evaluate-checks` 저장된 추천 품질 확인, `check-add` 열린 작업에 검사 추가 |
 | 두 번째 모델 측정 | `measure-checks`로 같은 변경의 단독·합산 추천을 전체 검사와 대조하고, `measure-review`로 결함·정상 변경에서 독립 리뷰의 검출·차단·시간·호출 수를 측정한다. [비교 명령과 판독법](USE_CASES.ko.md#measure-checks) |
 | 준비·담당 | `prepare` 환경 준비, `assign` 구현·검토자 변경, `execution-config` 모델·한도 설정 |

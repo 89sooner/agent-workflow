@@ -24,7 +24,7 @@ type Profile = {
     workspace?: { isolate?: boolean };
   };
 };
-type LedgerState = { ledger: string; read_only: boolean; profiles: Profile[] };
+type LedgerState = { ledger: string; state_home: string; read_only: boolean; profiles: Profile[] };
 type Receipt = {
   id: string;
   created_at: string;
@@ -435,9 +435,10 @@ function CreateForm({
   onBusy: (busy: boolean) => void;
 }) {
   const [name, setName] = useState(
-    () =>
-      (profiles.find((p) => p.config.project === project) || profiles[0])
-        ?.name || "",
+    () => {
+      const matching = project ? profiles.filter(p => p.config.project === project) : profiles;
+      return matching.length === 1 ? matching[0].name : "";
+    },
   );
   const selected = profiles.find((p) => p.name === name);
   const goalPath = selected?.katakuri_goal_available
@@ -555,9 +556,10 @@ function CreateForm({
             setAdvisorOpen(false);
           }}
         >
+          <option value="" disabled>작업할 프로젝트 설정을 선택하세요</option>
           {profiles.map((p) => (
             <option key={p.name} value={p.name}>
-              {p.name}
+              {p.name} · {p.config.project}
             </option>
           ))}
         </select>
@@ -754,6 +756,11 @@ function CreateForm({
               />
               별도 작업 폴더와 브랜치에서 진행
             </label>
+            <small>
+              {persistentGoal || isolate
+                ? "마지막 커밋부터 시작합니다. 아직 커밋하지 않은 변경은 포함되지 않습니다."
+                : "현재 작업 폴더에서 미커밋 변경도 함께 다룹니다."}
+            </small>
           </>
         )}
       </fieldset>
@@ -789,6 +796,7 @@ function DialogBody(props: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const initialProject = useRef(props.project);
+  const [stateHome, setStateHome] = useState("");
   const [profiles, setProfiles] = useState<Profile[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -828,6 +836,7 @@ function DialogBody(props: Props) {
             "이 원장은 조회 전용입니다. 기본 관리 원장을 선택하세요.",
           );
         }
+        setStateHome(state.state_home);
         setProfiles(state.profiles);
       })
       .catch((e) => {
@@ -851,6 +860,7 @@ function DialogBody(props: Props) {
         <h2 id="create-title" tabIndex={-1} ref={heading}>
           새 작업 등록
         </h2>
+        <p className="create-muted">등록 후 작업 상세에서 실행을 시작할 수 있습니다.</p>
       </header>
       {error ? (
         <>
@@ -869,10 +879,13 @@ function DialogBody(props: Props) {
           onBusy={setBusy}
         />
       ) : (
-        <p role="status">
-          기본 관리 원장에 프로젝트 설정을 등록하세요. CLI의 profile save 명령을
-          사용할 수 있습니다.
-        </p>
+        <section>
+          <h3>첫 프로젝트 설정을 등록하세요</h3>
+          <p>에이전트에게 아래 내용을 전달하세요. 프로젝트 폴더와 실행할 검사 명령을 함께 알려주세요.</p>
+          <pre>관리 원장 {stateHome}에 이 프로젝트의 검사와 수정 범위를 담은 프로필을 만들어 주세요. 기존 설정을 확인하고 등록까지만 진행하세요.</pre>
+          <p>직접 등록하려면 프로젝트 폴더에서 이 관리 원장에 <code>profile save</code>를 실행하세요.</p>
+          <button type="button" onClick={() => setRetry(n => n + 1)}>설정 다시 불러오기</button>
+        </section>
       )}
       {(error || !profiles?.length) && (
         <button id="create-close" type="button" onClick={onClose}>

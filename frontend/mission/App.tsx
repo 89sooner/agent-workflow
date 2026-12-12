@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { usePoll, useVisible, useReducedMotion, endpoint, get } from "./api";
+import { usePoll, useVisible, endpoint, get } from "./api";
 import {
   assertTrace,
   atEvent,
@@ -7,6 +7,7 @@ import {
   when,
   color,
   graphOf,
+  spanNode,
   label,
   newTransfers,
   pathName,
@@ -22,12 +23,19 @@ import type {
   Trace,
   Transfer,
 } from "./types";
+import { activeStatus, needsAttention, taskStatus } from "./monitor";
+import { WorkFocus } from "./WorkFocus";
 import { ExecutionGraph } from "./Graph";
-import { Room } from "./Room";
+import { Room } from "./DeferredRoom";
 import { CreateTaskDialog } from "./CreateTaskDialog";
 import Management, { type LedgerState } from "./Management";
 import { SpanReceipt } from "./SpanReceipt";
-import { useConsolePreferences } from "./Preferences";
+import {
+  MotionToggle,
+  readPreference,
+  storePreference,
+  useConsolePreferences,
+} from "./Preferences";
 import { ConnectionDialog, diagnosis } from "./Connections";
 const empty: Trace = {
   schema_version: 1,
@@ -37,18 +45,6 @@ const empty: Trace = {
   edges: [],
   events: [],
   runs: [],
-};
-const persisted = (key: string) => {
-  try {
-    return localStorage.getItem(key) || "";
-  } catch {
-    return "";
-  }
-};
-const save = (key: string, value: string) => {
-  try {
-    localStorage.setItem(key, value);
-  } catch {}
 };
 function Status({ value }: { value: string }) {
   return (
@@ -220,7 +216,8 @@ function Inspector({
 export default function App() {
   const [ledger, setLedger] = useState(
       new URLSearchParams(location.search).get("ledger") ||
-        persisted("mission-ledger"),
+        readPreference("mission-ledger") ||
+        "",
     ),
     [project, setProject] = useState(""),
     [taskId, setTask] = useState(
@@ -237,7 +234,7 @@ export default function App() {
   const [eventSearch, setEventSearch] = useState("");
   const [eventSequence, setEventSequence] = useState<number | null>(null);
   const [refresh, setRefresh] = useState(0);
-  const { room, setRoom, reduce, setReduce } = useConsolePreferences();
+  const { room, setRoom, reduce, systemReduce } = useConsolePreferences();
   const [creationLedger, setCreationLedger] = useState("");
   const [managementOpen, setManagementOpen] = useState(
     new URLSearchParams(location.search).get("view") === "manage",
@@ -330,8 +327,7 @@ export default function App() {
     [moreLoading, setMoreLoading] = useState(false),
     [moreError, setMoreError] = useState(""),
     [eventPage, setEventPage] = useState(0);
-  const visible = useVisible(),
-    systemReduce = useReducedMotion();
+  const visible = useVisible();
   const [connecting, setConnecting] = useState(false);
   const [pendingConnection, setPendingConnection] = useState("");
   const capabilities = usePoll<Capabilities>(
@@ -389,7 +385,6 @@ export default function App() {
   const needIndex =
     managementOpen ||
     !!search.trim() ||
-    filter === "attention" ||
     filter === "pending" ||
     overview.data?.truncated?.tasks;
   const directory = usePoll<LedgerState>(
@@ -401,8 +396,11 @@ export default function App() {
     managementOpen ? 5000 : 30000,
     refresh,
   );
+  const showTrace = Boolean(
+    taskId && (!managementOpen || currentLedger?.kind === "opencode"),
+  );
   const trace = usePoll<Trace>(
-    currentLedger?.status === "available" && taskId
+    currentLedger?.status === "available" && showTrace
       ? endpoint("/api/observability", ledger, {
           task_id: taskId,
           ...(runId ? { run_id: runId } : {}),
@@ -412,13 +410,13 @@ export default function App() {
     refresh,
     assertTrace,
   );
-  const live = taskId ? trace.data : overview.data;
-  const query = taskId ? trace : overview;
+  const query = showTrace ? trace : overview;
+  const live = query.data;
   const scope = `${ledger}:${project}:${taskId}:${runId}:${trace.data?.selected_run_id || ""}`;
   const activeScope = useRef(scope);
   activeScope.current = scope;
   const paginationRequest = useRef<AbortController | null>(null);
-  const older = olderPage.scope === scope ? olderPage.events : [];
+  const older = olderPage.scope === scope ? olderPage.events : empty.events;
   const cursor = useRef<{ scope: string; seq: number | null }>({
     scope: "",
     seq: null,
@@ -438,10 +436,11 @@ export default function App() {
     return () => paginationRequest.current?.abort();
   }, [scope]);
   useEffect(() => {
-    save("mission-ledger", ledger);
+    storePreference("mission-ledger", ledger);
   }, [ledger]);
   const mergedTrace = useMemo(() => {
     if (!live) return empty;
+    if (!older.length) return live;
     const events = [
       ...new Map([...older, ...live.events].map((e) => [e.seq, e])).values(),
     ].sort((a, b) => a.seq - b.seq);
@@ -510,29 +509,23 @@ export default function App() {
       ),
     [data, tasks, taskId, focusedTask, selected],
   );
-  const selectedNode =
-    graph.nodes.find((n) => n.id === selected) ||
-    data.spans
-      .filter((s) => s.id === selected)
-      .map((s) => ({
-        id: s.id,
-        taskId: s.task_id,
-        actorId: s.actor,
-        label: data.actors.find((a) => a.id === s.actor)?.label || s.label,
-        role: s.role,
-        status: s.status,
-        kind: "agent",
-        span: s,
-        actor: data.actors.find((a) => a.id === s.actor),
-        x: 0,
-        y: 0,
-      }))[0];
-  const selectTask = (id: string, run = "") => {
+  const selectedNode = useMemo(() => {
+    if (!selected) return;
+    const node = graph.nodes.find((n) => n.id === selected);
+    if (node) return node;
+    // A project timeline can select a span outside the six visible graph rows.
+    const span = data.spans.find((s) => s.id === selected);
+    if (span)
+      return spanNode(
+        span,
+        data.actors.find((a) => a.id === span.actor),
+      );
+  }, [data, graph, selected]);
+  const selectTask = (id: string, run = "", source = ledger) => {
     const link = new URL(location.href);
-    if (id) {
-      link.searchParams.set("task", id);
-      if (ledger) link.searchParams.set("ledger", ledger);
-    } else link.searchParams.delete("task");
+    if (source) link.searchParams.set("ledger", source);
+    if (id) link.searchParams.set("task", id);
+    else link.searchParams.delete("task");
     if (run) link.searchParams.set("run", run);
     else link.searchParams.delete("run");
     history.replaceState(null, "", link);
@@ -549,24 +542,14 @@ export default function App() {
   const selectNode = (n: Node) => {
     setEventSequence(null);
     setFollowLatest(false);
-    if (taskId !== n.taskId) {
-      setTask(n.taskId);
-      setRun(n.span?.run_id || "");
-      setReplay(null);
-      setPlaying(false);
-    }
+    if (taskId !== n.taskId) selectTask(n.taskId, n.span?.run_id || "");
     setSelected(n.id);
   };
   const changeLedger = (id: string) => {
     setCreationLedger("");
     setLedger(id);
-    const link = new URL(location.href);
-    link.searchParams.set("ledger", id);
-    link.searchParams.delete("task");
-    link.searchParams.delete("run");
-    history.replaceState(null, "", link);
     setProject("");
-    selectTask("");
+    selectTask("", "", id);
     setSearch("");
     setFilter("all");
   };
@@ -594,10 +577,20 @@ export default function App() {
         (t.project_source || t.project) === project ||
         t.project === project,
     ) || tasks;
-  const needsAttention = (t: Task) =>
-    ["blocked", "retrying"].includes(t.status) ||
-    !!t.hold ||
-    !!indexById.get(t.id)?.release?.error;
+  const running = new Set(
+    executions.filter((e) => e.status === "running").map((e) => e.task_id),
+  );
+  const isActive = (task: Task) =>
+    !task.hold && (openCode ? activeStatus(task.status) : running.has(task.id));
+  const actorNames = new Map<string, string[]>();
+  const term = search.trim().toLowerCase();
+  if (term) {
+    for (const actor of overview.data?.actors || []) {
+      const names = actorNames.get(actor.task_id) || [];
+      names.push(actor.label);
+      actorNames.set(actor.task_id, names);
+    }
+  }
   const pendingWork = (t: Task) => {
     if (needsAttention(t)) return false;
     if (t.status !== "completed") return true;
@@ -616,20 +609,22 @@ export default function App() {
   const filtered = taskList
     .filter(
       (t) =>
-        (!search ||
-          `${t.id} ${t.goal} ${t.project || ""} ${indexById.get(t.id)?.project_source || ""} ${Object.values(indexById.get(t.id)?.agent_names || {}).join(" ")} ${(
-            overview.data?.actors || []
-          )
-            .filter((a) => a.task_id === t.id)
-            .map((a) => a.label)
-            .join(" ")}`
+        (!term ||
+          [
+            t.id,
+            t.goal,
+            t.owner,
+            t.reviewer,
+            t.project,
+            indexById.get(t.id)?.project_source,
+            ...Object.values(indexById.get(t.id)?.agent_names || {}),
+            ...(actorNames.get(t.id) || []),
+          ]
+            .join(" ")
             .toLowerCase()
-            .includes(search.toLowerCase())) &&
+            .includes(term)) &&
         (filter === "all" ||
-          (filter === "active" &&
-            ["running", "implementing", "checking", "reviewing"].includes(
-              t.status,
-            )) ||
+          (filter === "active" && isActive(t)) ||
           (filter === "attention" && needsAttention(t)) ||
           (filter === "pending" && pendingWork(t)) ||
           (filter === "completed" && t.status === "completed")),
@@ -637,16 +632,8 @@ export default function App() {
     .sort(
       (a, b) =>
         Number(b.id === taskId) - Number(a.id === taskId) ||
-        Number(
-          ["running", "implementing", "checking", "reviewing"].includes(
-            b.status,
-          ),
-        ) -
-          Number(
-            ["running", "implementing", "checking", "reviewing"].includes(
-              a.status,
-            ),
-          ) ||
+        Number(needsAttention(b)) - Number(needsAttention(a)) ||
+        Number(isActive(b)) - Number(isActive(a)) ||
         String(b.updated_at || "").localeCompare(String(a.updated_at || "")),
     );
   const eventSource = replay || mergedTrace;
@@ -762,6 +749,7 @@ export default function App() {
   const observationError = query.error || discovery.error;
   const issue = diagnosis(observationError);
   const emptyRecords =
+    !taskId &&
     !!currentLedger &&
     !!overview.data &&
     !overview.data.tasks.length &&
@@ -926,7 +914,10 @@ export default function App() {
         </div>
         <button
           className={`overview-button ${!taskId ? "selected" : ""}`}
-          onClick={() => selectTask("")}
+          onClick={() => {
+            selectTask("");
+            setNavigationOpen(false);
+          }}
         >
           ◈ 프로젝트 전체 관제실 <span>{counts.tasks || 0}</span>
         </button>
@@ -974,7 +965,7 @@ export default function App() {
             >
               <span className="task-id">{t.id}</span>
               <strong>{t.goal}</strong>
-              <Status value={t.hold ? "held" : t.status} />
+              <Status value={taskStatus(t)} />
             </button>
           ))}
           {!filtered.length && (
@@ -1051,9 +1042,9 @@ export default function App() {
               <i />
               {query.error || discovery.error
                 ? "연결 확인 필요"
-                : live
+                : live && query.fresh && discovery.fresh
                   ? "연결됨"
-                  : discovery.loading
+                  : discovery.loading || query.loading || live
                     ? "연결 확인 중"
                     : "연결 필요"}
             </span>
@@ -1103,17 +1094,30 @@ export default function App() {
             <>
               <div className="page-heading">
                 <div>
-                  <div className="eyebrow">OBSERVE THE WORK</div>
                   <h1>
                     {taskId
-                      ? "실행의 흐름을 따라가세요"
-                      : "에이전트가 일하는 관제실"}
+                      ? focusedTask?.goal || "작업 실행"
+                      : project
+                        ? pathName(project)
+                        : "전체 프로젝트"}
                   </h1>
-                  <p>
-                    {focusedTask?.goal ||
-                      "배정에서 결과까지, 실제 기록으로 연결된 작업 흐름입니다."}
-                  </p>
-                  {taskId && <code>{taskId}</code>}
+                  {taskId ? (
+                    <div className="task-context">
+                      <code>{taskId}</code>
+                      {!replay && !runId && focusedTask && (
+                        <Status value={taskStatus(focusedTask)} />
+                      )}
+                      <button type="button" onClick={() => selectTask("")}>
+                        목록으로
+                      </button>
+                    </div>
+                  ) : (
+                    <p>
+                      {openCode
+                        ? "OpenCode 세션과 최근 응답"
+                        : "선택한 원장의 실행 현황과 최근 작업"}
+                    </p>
+                  )}
                 </div>
                 <div className={`mode-pill ${replay ? "replay" : ""}`}>
                   {replay
@@ -1122,9 +1126,13 @@ export default function App() {
                       ? "Ⅱ 연결 끊김"
                       : !currentLedger
                         ? "연결 필요"
-                        : visible
-                          ? "● 실시간 관측"
-                          : "Ⅱ 관측 일시 정지"}
+                        : !visible
+                          ? "Ⅱ 관측 일시 정지"
+                          : !query.fresh || !discovery.fresh
+                            ? "동기화 중"
+                            : runId
+                              ? "선택한 실행"
+                              : "● 실시간 관측"}
                   <small>
                     {query.at
                       ? clock(new Date(query.at).toISOString())
@@ -1203,32 +1211,38 @@ export default function App() {
                   </button>
                 </section>
               )}
-              {currentLedger && (
+              {currentLedger?.status === "available" && !emptyRecords && (
                 <>
-                  <div className="metrics">
-                    {[
-                      [
-                        "확인된 실행",
-                        counts.running || 0,
-                        currentLedger?.kind === "opencode"
-                          ? "OpenCode가 busy로 보고한 세션"
-                          : "진행 중인 controller 프로세스",
-                      ],
-                      ["실행 대기", counts.queued || 0, "큐에 등록된 작업"],
-                      [
-                        "상태 미확인",
-                        counts.unknown || 0,
-                        "종료 증거를 확인할 수 없음",
-                      ],
-                      ["관측 작업", counts.tasks || 0, "선택한 원장의 작업"],
-                    ].map(([title, value, desc]) => (
-                      <div className="metric" key={title}>
-                        <span>{title}</span>
-                        <strong>{value}</strong>
-                        <small>{desc}</small>
-                      </div>
-                    ))}
-                  </div>
+                  {!taskId && (
+                    <div className="metrics">
+                      {[
+                        [
+                          "확인된 실행",
+                          counts.running || 0,
+                          currentLedger?.kind === "opencode"
+                            ? "OpenCode가 busy로 보고한 세션"
+                            : "실행 프로세스 생존 확인",
+                        ],
+                        ["실행 대기", counts.queued || 0, "큐에 등록된 작업"],
+                        [
+                          "상태 미확인",
+                          counts.unknown || 0,
+                          "종료 증거를 확인할 수 없음",
+                        ],
+                        [
+                          "관측 작업",
+                          counts.tasks || 0,
+                          "선택한 프로젝트 범위",
+                        ],
+                      ].map(([title, value, desc]) => (
+                        <div className="metric" key={title}>
+                          <span>{title}</span>
+                          <strong>{overview.data ? value : "–"}</strong>
+                          <small>{desc}</small>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {currentLedger?.kind === "opencode" && (
                     <p className="notice">
                       OpenCode 읽기 전용 관측 · 새 세션 자동 표시 · 대기는 응답
@@ -1289,15 +1303,7 @@ export default function App() {
                         />
                         3D 공간
                       </label>
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={reduce || systemReduce}
-                          disabled={systemReduce}
-                          onChange={(e) => setReduce(e.target.checked)}
-                        />
-                        움직임 줄이기
-                      </label>
+                      <MotionToggle />
                     </div>
                   </div>
                   {query.loading && (
@@ -1677,16 +1683,46 @@ export default function App() {
                         </p>
                       </section>
                     </div>
-                    <Inspector
-                      key={`${ledger}:${taskId}:${selected || ""}`}
-                      node={selectedNode}
-                      ledger={ledger}
-                      taskGoal={
-                        tasks.find((t) => t.id === selectedNode?.taskId)
-                          ?.goal || focusedTask?.goal
-                      }
-                      replay={!!replay}
-                    />
+                    {selectedNode || replay ? (
+                      <Inspector
+                        key={`${ledger}:${taskId}:${selected || ""}`}
+                        node={selectedNode}
+                        ledger={ledger}
+                        taskGoal={
+                          tasks.find((t) => t.id === selectedNode?.taskId)
+                            ?.goal || focusedTask?.goal
+                        }
+                        replay={!!replay}
+                      />
+                    ) : (
+                      <WorkFocus
+                        taskId={taskId}
+                        task={focusedTask}
+                        tasks={taskList}
+                        data={data}
+                        historical={!!runId}
+                        isActive={isActive}
+                        onTask={selectTask}
+                        onStep={setSelected}
+                        onAttention={() => {
+                          setFilter("attention");
+                          setSearch("");
+                          if (window.matchMedia("(max-width:760px)").matches)
+                            setNavigationOpen(true);
+                          requestAnimationFrame(() =>
+                            searchInput.current?.focus(),
+                          );
+                        }}
+                        manage={
+                          openCode
+                            ? undefined
+                            : (id) => {
+                                selectTask(id);
+                                showManagementMode(true);
+                              }
+                        }
+                      />
+                    )}
                   </div>
                   {(data.warnings || []).map((w) => (
                     <p className="notice" key={w}>
@@ -1701,7 +1737,7 @@ export default function App() {
             {openCode
               ? "실행 중은 OpenCode 상태 API의 busy 또는 running입니다. 세션 대기와 응답 종료, 작업 검증 완료는 서로 다릅니다."
               : "실행 중은 컨트롤러 프로세스의 생존 확인을 뜻합니다. 모델 내부 활동은 기록된 범위만 표시합니다."}
-            <span>React · TypeScript · React Three Fiber</span>
+            <a href="/overview">통합 관제실에서 일상 세션과 함께 보기 →</a>
           </footer>
         </div>
       </main>

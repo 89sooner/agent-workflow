@@ -1,6 +1,5 @@
 """Cross-entry-point trace regressions with actual CLI controller and Git effects."""
 import json
-from pathlib import Path
 import sys
 import threading
 import time

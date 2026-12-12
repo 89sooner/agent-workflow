@@ -12,13 +12,13 @@
   },
   "check_groups": {
     "handoff": [
-      ["env", "PYTHONPATH=.:tests", "python3", "-m", "unittest", "test_session_notes"]
+      ["env", "PYTHONPATH=.:tests", "python3", "-m", "unittest", "test_session_notes", "test_agent_entry", "test_resume_surfaces"]
     ],
     "release": [
       ["env", "PYTHONPATH=.:tests", "python3", "-m", "unittest", "test_release", "test_release_hardening", "test_release_status"]
     ],
     "dashboard": [
-      ["env", "PYTHONPATH=.:tests", "python3", "-m", "unittest", "test_server"],
+      ["env", "PYTHONPATH=.:tests", "python3", "-m", "unittest", "test_server", "test_overview", "test_project_observability"],
       ["python3", "tests/ui_integration.py"]
     ]
   }

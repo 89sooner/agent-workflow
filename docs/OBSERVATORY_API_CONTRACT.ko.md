@@ -1,8 +1,6 @@
-# 관측 API 계약 — WP-OBS-01
+# 관측 API 계약
 
-> 상태: baseline (2026-11-05 사용자의 순차 구현 지시에 따른 REL-01 기반 계약)
-
-상위 범위: [구현 계획](OBSERVATORY_IMPLEMENTATION_PLAN.ko.md). 구현 상태와 호스트 실증 여부는 별개다.
+[현재 관제실 사용법](OBSERVATORY_REL01_USAGE.ko.md#monitor) · [초기 구현 계획](OBSERVATORY_IMPLEMENTATION_PLAN.ko.md)
 
 ## 식별과 상태
 
@@ -36,23 +34,32 @@ Query: `project`는 서버 컴퓨터의 절대 경로(삭제된 경로 허용), 
 - 400: 기존 GET origin 검사 거절 (기존 서버 동작 유지).
 - 기존 `/api/native/sessions`, `/api/native/setup`, `/api/connections`, `/api/capabilities` 호환 유지.
 
-## 이후 API의 결정 순서
+## 작업 상세와 재개
 
-`/api/overview`는 WP-OBS-03에서 다중 원장·native 식별을 보존하는 DTO를 추가한다. `/api/attention`은 WP-OBS-05에서 대기 전이 ID·시작 시각 계약을 추가한다. `/api/bookmarks`는 WP-OBS-13 범위다. 이 문서에서 아직 존재하지 않는 API를 제공 완료로 취급하지 않는다.
+`GET /api/tasks/ID?ledger=원장ID`의 `resume`은 선택한 원장의 `resume-view` 조회 명령이다.
+`dashboard_path`는 해당 작업 관리 화면의 상대 주소다. `resume_packet`은 작업 ID와 리비전이 일치하는 경우에만 현재 정보로 표시한다.
+조회 요청은 관리 원장도 읽기 전용으로 열며 작업·큐 테이블을 생성하지 않는다.
+세션 관측 데이터를 갱신하는 관리·관측 서버의 OpenCode 연결은 별도 관측 DB에 기록한다.
 
-## 검사와 실제 호스트 확인
-
-`tests/test_diagnostics.py`는 비파괴성, 공급자 격리, direct 훅 변경, 플러그인 등록과 실제 활성화 구분, 설정 손상을 검사한다. 새 진단 단계의 실제 세 도구 호스트별 UI 실증은 WP-OBS-04에서 수행하며, 그 전까지 미검증이다.
-
-## WP-OBS-02 추가 필드
+## 세션 상태 전이
 
 `/api/native/sessions`의 세션에 `state_since`(현재 관측 상태로 전이한 시각), `waiting_since`(fresh 확인 요청 상태의 시작 시각), `freshness_reason`을 추가한다. 시각은 epoch seconds 또는 null이다. 기존 DB에서 정확한 전이 근거가 없으면 null이며 last_seen으로 추정하지 않는다. 반복 동일 상태·tool 변경은 시작 시각을 바꾸지 않는다. stale이면 waiting_since는 null이고 observed_state와 state_since는 과거 근거로 보존한다.
 
 사유 enum: observed / event_expired / not_registered / source_unavailable. 신선한 기록은 현재 호스트 실행을 보장하지 않는다. `session_transitions`는 관측 DB 쓰기 경로에서만 생성하며 읽기 전용 snapshot은 구형 DB를 변경하지 않는다.
 
-## WP-OBS-03 통합 API — /api/overview
+## 통합 관제실과 세션 이력
 
-GET은 기존 origin/Host 검사를 따른다. 응답: schema_version=1, projects, items, errors, execution_started=false. project는 Git 공통 디렉터리 ID로 묶고 item은 managed/native를 구분한다. managed ID는 원장 ID와 task ID, native ID는 기존 관측 ID를 보존한다. href는 기존 /mission?ledger=...&task=... 또는 /sessions?session=... 이다. 원장마다 최근 1000작업까지 표시하며 초과를 errors로 알린다. OpenCode API는 native snapshot에서 집계해 중복 표시를 피한다. 원장과 native 중 한쪽 실패 시에도 다른 쪽을 표시한다.
+`GET /api/overview`는 `schema_version=1`, `projects`, `items`, `errors`, `execution_started=false`를 반환한다.
+프로젝트는 Git 공통 디렉터리 ID로 묶는다. 원장마다 최근 등록한 작업 1,000개까지 읽고 초과 시 `errors`에 알린다.
+한 소스의 조회가 실패해도 다른 소스의 결과는 보존한다.
+
+| 종류 | 식별과 상태 | 이동 |
+|---|---|---|
+| `managed` | 원장 ID와 작업 ID를 함께 쓴다. `state`는 보류 중이면 `held`, 그 외에는 저장 상태다. `attention`은 보류·차단·재시도·근거 대기 또는 기록된 릴리스 오류를 포함한다. `execution`은 대기열과 프로세스 관측에 따라 `queued`, `running`, `unknown`, 활성 기록이 없으면 `null`이다. | `/mission?ledger=…&task=…`에 확인 필요 시 `view=manage`를 추가한다. |
+| `native` | 세션 관측 ID, `fresh`, `last_seen`, `waiting_since`를 사용한다. OpenCode HTTP 세션도 이 목록에 한 번만 포함한다. | `/sessions?session=…` |
+
+`GET /api/native/history?session=관측ID`는 로컬에 저장한 이벤트를 최근 순으로 최대 200건 반환한다.
+응답 키는 `history`다. 세션 선택이 OpenCode 조회를 다시 시작하지 않는다. 기존 `/api/native/sessions?session=…`도 이력을 함께 반환한다.
 
 ## 활동·프로젝트 메타데이터
 

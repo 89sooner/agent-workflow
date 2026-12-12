@@ -94,6 +94,7 @@ try {
   await page.locator("#ledger").selectOption(f.ledger);
   await page.waitForSelector(".graph-node");
   assert.equal(await page.title(), "Agent Workflow · Mission Control");
+  await page.waitForSelector(".room-canvas canvas");
   assert.equal(await page.locator(".room-canvas canvas").count(), 1);
   assert.equal(await page.locator("#ledger").inputValue(), f.ledger);
   // Actual named assignment and a real gated subprocess controlled only by this fixture.

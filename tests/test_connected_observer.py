@@ -1,6 +1,5 @@
 """Exercise HTTP ledger switching without touching observed databases or workers."""
 import json
-from pathlib import Path
 import threading
 import unittest
 from http.server import ThreadingHTTPServer

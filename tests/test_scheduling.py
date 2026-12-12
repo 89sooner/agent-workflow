@@ -26,7 +26,8 @@ class SchedulingTests(unittest.TestCase):
             complete(self.store, task)
 
     def test_dependencies_block_claim_and_cycles_are_rejected(self):
-        a = self.task("A"); b = self.task("B")
+        a = self.task("A")
+        self.task("B")
         set_dependencies(self.store, "B", ["A"])
         with self.assertRaisesRegex(WorkflowError, "순환"):
             set_dependencies(self.store, "A", ["B"])

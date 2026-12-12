@@ -4,10 +4,10 @@ from __future__ import annotations
 import json
 import hashlib
 import os
-from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
 import time
 import uuid
 
@@ -284,7 +284,7 @@ def invoke(store, task, agent, role, timeout, lock_fd, feedback=None, model=None
                 task["local_step"]["changed_files"] = changed
     task["status"] = "reviewing" if role == "review" else "implementing"
     store.save(task, "agent_started", task["last_run"])
-    print(f"{task['id']}: {agent} {role} · 로그 {directory}", flush=True)
+    print(f"{task['id']}: {agent} {role} · 로그 {directory}", file=sys.stderr, flush=True)
     outcome = managed_process(store, task, command, task["project"], directory, timeout, lock_fd, prompt,
                               agent=agent, role=role, model=model)
     atomic_write(directory / "process-result.json", encode(outcome))
@@ -345,7 +345,7 @@ def run_check_commands(store, task, timeout, lock_fd):
                 criterion_checks.capture(task, i, directory, result)
                 result["artifacts"] = [str(p) for p in directory.iterdir() if p.is_file() and p.name not in {"stdout.log", "stderr.log", "process.json"}]
                 results.append(result)
-                print(f"check {i + 1}/{len(task['checks'])}: exit={result['exit_code']}", flush=True)
+                print(f"check {i + 1}/{len(task['checks'])}: exit={result['exit_code']}", file=sys.stderr, flush=True)
     except (WorkflowError, OSError, KeyboardInterrupt) as exc:
         if isinstance(exc, StaleTaskError):
             raise
@@ -399,7 +399,7 @@ def run_checks(store, task, timeout, lock_fd):
         if created:
             # New check outputs are not code edits; one stable rerun proves the current tree without a repair call.
             print(f"검사가 미추적 파일 {len(created)}개를 만들어 같은 검사를 한 번 더 실행합니다: "
-                  + ", ".join(created[:5]), flush=True)
+                  + ", ".join(created[:5]), file=sys.stderr, flush=True)
             before = after
             results = run_check_commands(store, task, timeout, lock_fd)
             after = snapshot(task["project"])

@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 import sys
 import unittest
@@ -6,9 +5,9 @@ from unittest.mock import patch
 
 import test_workflow as fixtures
 from agent_workflow.closure import finalize, sync_documents
-from agent_workflow.core import WorkflowError, complete, snapshot
+from agent_workflow.core import WorkflowError, snapshot
 from agent_workflow.profiles import save
-from agent_workflow.runner import execute, run_checks
+from agent_workflow.runner import execute
 from agent_workflow.workspaces import create_from_profile
 
 

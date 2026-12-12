@@ -15,7 +15,7 @@ from pathlib import Path
 import time
 import uuid
 
-from .core import WorkflowError, encode, now
+from .core import WorkflowError, encode, now, read_tasks
 
 _context = contextvars.ContextVar("workflow_trace", default=None)
 SCHEMA_VERSION = 1
@@ -405,6 +405,36 @@ def _link_event_actors(events, spans):
     return events
 
 
+def open_executions(db, task_ids):
+    """Report queued work and live controllers. A queue record cannot prove liveness."""
+    if not task_ids:
+        return {}
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    states = {}
+    if "jobs" in tables:
+        for task_id, status in db.execute("SELECT task_id,status FROM jobs WHERE status IN ('queued','running')"):
+            if task_id in task_ids:
+                states[task_id] = "queued" if status == "queued" else "unknown"
+    if "observation_runs" in tables:
+        for row in db.execute("""SELECT task_id,status,owner_pid,owner_identity FROM observation_runs
+                                 WHERE status='running'"""):
+            task_id = row["task_id"]
+            if task_id in task_ids and states.get(task_id) != "running":
+                states[task_id] = _effective_status(row)
+    return states
+
+
+def task_summary(task):
+    """Preserve the recorded worker status and expose controls separately."""
+    from .release_status import recorded_health, recorded_integration
+    release = task.get("release") or {}
+    needs_attention = (bool(task.get("hold")) or task.get("status") in {"blocked", "retrying", "waiting_for_input"}
+                       or bool(release.get("error")) or recorded_health(release) == "failed"
+                       or recorded_integration(release) == "failed")
+    return {"attention": needs_attention, **{key: task.get(key) for key in
+            ("id", "goal", "status", "hold", "owner", "reviewer", "updated_at")}}
+
+
 def view(store, task_id, run_id=None, before=None, limit=200, exporting=False):
     if type(limit) is not int or not 1 <= limit <= MAX_EVENTS:
         raise WorkflowError(f"limit는 1~{MAX_EVENTS} 정수입니다.")
@@ -456,7 +486,7 @@ def view(store, task_id, run_id=None, before=None, limit=200, exporting=False):
     if len(rows) > cap:
         warnings.append(f"최근 {cap}개 단계만 표시합니다. JSON 내보내기로 더 많은 실행 기록을 확인하세요.")
     return {"schema_version": SCHEMA_VERSION, "generated_at": now(),
-            "task": {key: task.get(key) for key in ("id", "goal", "status", "hold", "owner", "reviewer")},
+            "task": task_summary(task),
             "runs": runs, "runs_truncated": more_runs, "selected_run_id": run_id, "spans": spans,
             "events": events, "edges": _edges(spans), "actors": _actors(task, spans, run_status), "legacy": legacy, "warnings": warnings,
             "coverage": {"source": "controller", "cli_internal_tools": False, "raw_prompts": False,
@@ -481,16 +511,13 @@ def project_view(store, project=None, limit=100):
         wanted = project_key(project)
         expression = "coalesce(json_extract(t.data,'$.workspace.source'),json_extract(t.data,'$.project_config.project'),json_extract(t.data,'$.project'))"
         sources = [row[0] for row in store.db.execute(f"SELECT DISTINCT {expression} FROM tasks t") if row[0] and project_key(row[0]) == wanted]
-        where = "WHERE coalesce(json_extract(t.data,'$.workspace.source'),json_extract(t.data,'$.project_config.project'),json_extract(t.data,'$.project')) IN (" + ",".join("?" for _ in sources) + ")"
+        where = f"WHERE {expression} IN (" + ",".join("?" for _ in sources) + ")"
         params.extend(sources)
     task_count = store.db.execute(f"SELECT count(*) FROM tasks t {where}", params).fetchone()[0]
-    rows = store.db.execute(f"""SELECT t.data,t.revision,c.data FROM tasks t
-        LEFT JOIN task_controls c ON c.task_id=t.id {where}
+    tasks = list(read_tasks(store.db, f"""{where}
         ORDER BY (json_extract(t.data,'$.status') IN ('implementing','reviewing','checking')) DESC,
-        json_extract(t.data,'$.updated_at') DESC,t.rowid DESC LIMIT ?""", (*params, limit)).fetchall()
-    tasks = [{**json.loads(row[0]), "revision": row[1], "hold": json.loads(row[2]) if row[2] else None} for row in rows]
-    by_task = {task["id"]: task for task in tasks}
-    ids = list(by_task)
+        json_extract(t.data,'$.updated_at') DESC,t.rowid DESC LIMIT ?""", (*params, limit)))
+    ids = [t["id"] for t in tasks]
     slots = ",".join("?" for _ in ids)
     run_rows, job_rows = [], []
     if ids and "observation_runs" in tables:
@@ -532,11 +559,12 @@ def project_view(store, project=None, limit=100):
                            "status_source": "controller-process" if running else "queue-record" if job else "run-record"})
     executions.sort(key=lambda item: (item["status"] == "running", item.get("started_at") or "", item["id"]), reverse=True)
     selected = {}
-    for task in tasks:
-        related = [item for item in runs if item["task_id"] == task["id"]]
-        if related:
-            selected[task["id"]] = next((item for item in related if item["status"] == "running"),
-                                         max(related, key=lambda item: (item["started_at"], item["sequence"])))
+    for run in runs:
+        previous = selected.get(run["task_id"])
+        if previous is None or (previous["status"] != "running" and (
+                run["status"] == "running" or
+                (run["started_at"], run["sequence"]) > (previous["started_at"], previous["sequence"]))):
+            selected[run["task_id"]] = run
     selected_ids = [item["id"] for item in selected.values()]
     span_rows, event_rows = [], []
     if selected_ids:
@@ -547,9 +575,11 @@ def project_view(store, project=None, limit=100):
             event_rows = store.db.execute(f"SELECT * FROM observation_events WHERE run_id IN ({run_slots}) ORDER BY seq DESC LIMIT ?", (*selected_ids, MAX_EVENTS + 1)).fetchall()
     spans = sorted((_span(row) for row in span_rows[:MAX_PROJECT_SPANS]), key=lambda item: item["sequence"])
     events = _link_event_actors([{**_activity(row), "task_id": row["task_id"]} for row in reversed(event_rows[:MAX_EVENTS])], spans)
-    actors = []
+    actors, spans_by_task = [], {}
+    for span in spans:
+        spans_by_task.setdefault(span["task_id"], []).append(span)
     for task in tasks:
-        related = [span for span in spans if span["task_id"] == task["id"]]
+        related = spans_by_task.get(task["id"], [])
         task_actors = _actors(task, related, selected.get(task["id"], {}).get("status"))
         if selected.get(task["id"]) and not related:
             task_actors = [actor for actor in task_actors if actor["kind"] != "assignment"]
@@ -572,7 +602,7 @@ def project_view(store, project=None, limit=100):
               "sequence", "previous_span_id", "started_at", "ended_at", "duration_ms")} for span in spans]
     events = [{key: event.get(key) for key in ("seq", "task_id", "run_id", "span_id", "at", "kind", "actor", "recipient", "summary", "status")} for event in events]
     return {"schema_version": SCHEMA_VERSION, "generated_at": now(), "project": project,
-            "tasks": [{key: task.get(key) for key in ("id", "goal", "project", "status", "owner", "reviewer", "hold", "updated_at")} for task in tasks],
+            "tasks": [{**task_summary(task), "project": task.get("project")} for task in tasks],
             "runs": runs, "executions": executions, "actors": actors, "spans": spans, "events": events, "edges": _edges(spans),
             "counts": {"tasks": task_count, "executions": len(executions),
                        "running": sum(item["status"] == "running" for item in executions),

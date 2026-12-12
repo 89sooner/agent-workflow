@@ -8,6 +8,7 @@
 
 | 필요한 결과 | 절차와 예제 |
 |---|---|
+| ID 없이 작업 찾기·에이전트에게 넘기기 | [작업 후보와 다음 행동](USER_GUIDE.ko.md#pickup) · [공용 에이전트 스킬](../skills/agent-workflow/SKILL.md) |
 | 프로젝트별 지침으로 목표 등록·완료 | [프로필과 CLI](../profiles/README.md#project-goals) · [agent-workflow 자체 실행과 Katakuri 호환 검증](../pilots/p2-goal-mode/README.md) |
 | Katakuri 목표 등록·백그라운드 실행 | [화면에서 시작](KATAKURI_GOAL.ko.md#web) · [CLI로 시작](KATAKURI_GOAL.ko.md#cli) · [작업 범위에 맞는 프로필](../profiles/README.md) |
 | 멈춘 목표의 다음 행동 결정 | [근거 제출과 예산 조정](KATAKURI_GOAL.ko.md#resume) · [완료 판정 기준](KATAKURI_GOAL.ko.md#acceptance) |
@@ -21,6 +22,7 @@
 
 | 필요한 화면 또는 정보 | 사용법 |
 |---|---|
+| 여러 원장의 승인 요청·보류·실행 대기 확인 | [통합 관제실 열기](http://127.0.0.1:8776/overview) · [상태 필터와 상세 이동](OBSERVATORY_REL01_USAGE.ko.md#monitor) |
 | React 작업 등록·실행 제어·테마 | [화면 조작](REACT_MISSION_CONTROL.ko.md#controls) · [새 작업과 AI 검사 추천](REACT_MISSION_CONTROL.ko.md#register) · [작업·실행 관리](REACT_MISSION_CONTROL.ko.md#manage) |
 | 프로젝트를 연결하거나 빈 화면 진단 | [처음 연결과 문제 해결](CONNECTION_SETUP.ko.md) · [원장 발견과 CLI 연결](PROJECT_OBSERVATORY.ko.md) |
 | 일반 Claude·Codex·OpenCode 세션 보기 | [플러그인 설치·진단·해제](NATIVE_PLUGINS.ko.md) · [OpenCode 서버 연결](OPENCODE_OBSERVATION.ko.md) |

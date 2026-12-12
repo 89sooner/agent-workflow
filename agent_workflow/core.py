@@ -32,6 +32,10 @@ def now():
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
 
 
+def new_task_id():
+    return "AW-" + now()[:10].replace("-", "") + "-" + uuid.uuid4().hex[:12]
+
+
 def encode(value):
     return json.dumps(value, ensure_ascii=False, indent=2)
 
@@ -135,6 +139,27 @@ def references_current(task, evidence, current=None):
     return current is not None and (evidence or {}).get("refs_fingerprint") == current
 
 
+def read_tasks(db, clause="ORDER BY t.rowid DESC", params=(), *, classic=False):
+    """Read tasks and their live controls in one query, including pre-controls ledgers.
+
+    Callers supply a fixed SQL suffix with bound parameters. Observation must
+    never migrate a connected database to read its revision or hold state.
+    """
+    revision = "t.revision" if any(r[1] == "revision" for r in db.execute("PRAGMA table_info(tasks)")) else "0"
+    controls = not classic and db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_controls'"
+    ).fetchone()
+    join = "LEFT JOIN task_controls c ON c.task_id=t.id" if controls else ""
+    sql = f"SELECT t.data,{revision},{'c.data' if controls else 'NULL'} FROM tasks t {join} {clause}"
+    for raw, rev, control in db.execute(sql, params):
+        task = json.loads(raw)
+        if not isinstance(task, dict):
+            raise ValueError("작업 데이터가 객체가 아닙니다.")
+        if not classic:
+            task.update(revision=rev, hold=json.loads(control) if control else None)
+        yield task
+
+
 class Store:
     def __init__(self, home=None, *, read_only=False):
         self.home = Path(home or os.environ.get("AGENT_WORKFLOW_HOME") or
@@ -188,8 +213,7 @@ class Store:
                 "hold": json.loads(row["control"]) if row["control"] else None}
 
     def all(self):
-        return [{**json.loads(r[0]), "revision": r[1], "hold": json.loads(r[2]) if r[2] else None}
-                for r in self.db.execute("SELECT t.data,t.revision,c.data FROM tasks t LEFT JOIN task_controls c ON c.task_id=t.id ORDER BY t.rowid DESC")]
+        return list(read_tasks(self.db))
 
     def save(self, task, kind, details=None, create=False):
         expected = task.get("revision", 0)

@@ -8,14 +8,14 @@ import {
 import { useReducedMotion } from "./api";
 
 type Theme = "light" | "dark";
-function read(key: string) {
+export function readPreference(key: string) {
   try {
     return localStorage.getItem(key);
   } catch {
     return null;
   }
 }
-function store(key: string, value: string) {
+export function storePreference(key: string, value: string) {
   try {
     localStorage.setItem(key, value);
   } catch {
@@ -24,7 +24,9 @@ function store(key: string, value: string) {
 }
 function oldPreferences() {
   try {
-    return JSON.parse(read("agent-workflow-preferences") || "{}") || {};
+    return (
+      JSON.parse(readPreference("agent-workflow-preferences") || "{}") || {}
+    );
   } catch {
     return {};
   }
@@ -32,6 +34,7 @@ function oldPreferences() {
 interface Preferences {
   room: boolean;
   reduce: boolean;
+  systemReduce: boolean;
   setRoom: (enabled: boolean) => void;
   setReduce: (enabled: boolean) => void;
 }
@@ -42,45 +45,81 @@ export function useConsolePreferences() {
   return value;
 }
 
+export function MotionToggle() {
+  const { reduce, setReduce, systemReduce } = useConsolePreferences();
+  return (
+    <label>
+      <input
+        type="checkbox"
+        checked={reduce || systemReduce}
+        disabled={systemReduce}
+        onChange={(e) => setReduce(e.target.checked)}
+      />
+      움직임 줄이기
+    </label>
+  );
+}
+
 export function ConsoleShell({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<Theme>(() =>
-    read("agent-workflow-theme") === "light" ? "light" : "dark",
+    readPreference("agent-workflow-theme") === "light" ? "light" : "dark",
   );
   const [room, updateRoom] = useState(() =>
-    read("mission-room")
-      ? read("mission-room") !== "off"
+    readPreference("mission-room")
+      ? readPreference("mission-room") !== "off"
       : oldPreferences().threeD !== false,
   );
   const [reduce, updateReduce] = useState(
-    () => (read("mission-motion") || oldPreferences().motion) === "reduce",
+    () =>
+      (readPreference("mission-motion") || oldPreferences().motion) ===
+      "reduce",
   );
   const systemReduce = useReducedMotion();
   const setRoom = (on: boolean) => {
     updateRoom(on);
-    store("mission-room", on ? "on" : "off");
+    storePreference("mission-room", on ? "on" : "off");
   };
   const setReduce = (on: boolean) => {
     updateReduce(on);
-    store("mission-motion", on ? "reduce" : "system");
+    storePreference("mission-motion", on ? "reduce" : "system");
   };
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.motion =
       reduce || systemReduce ? "reduce" : "system";
-    store("agent-workflow-theme", theme);
+    storePreference("agent-workflow-theme", theme);
   }, [theme, reduce, systemReduce]);
   return (
-    <Context.Provider value={{ room, reduce, setRoom, setReduce }}>
+    <Context.Provider
+      value={{ room, reduce, systemReduce, setRoom, setReduce }}
+    >
       <nav className="console-nav" aria-label="워크스페이스">
-        <a href="/">실행 관제실</a>
-        <a href="/overview">프로젝트 통합 관제실</a>
-        <a href="/sessions">일상 세션</a>
+        {[
+          ["/", "실행 관제실"],
+          ["/overview", "프로젝트 통합 관제실"],
+          ["/sessions", "일상 세션"],
+        ].map(([href, text]) => (
+          <a
+            key={href}
+            href={href}
+            aria-current={
+              location.pathname === href ||
+              (href === "/" && location.pathname.startsWith("/mission"))
+                ? "page"
+                : undefined
+            }
+          >
+            {text}
+          </a>
+        ))}
         <button
           type="button"
           className="theme-switch"
           role="switch"
           aria-checked={theme === "dark"}
-          onClick={() => setTheme(current => current === "dark" ? "light" : "dark")}
+          onClick={() =>
+            setTheme((current) => (current === "dark" ? "light" : "dark"))
+          }
         >
           다크 모드
           <span className="theme-switch-track" aria-hidden="true" />
@@ -96,15 +135,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
               />
               3D 공간 표시
             </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={reduce || systemReduce}
-                disabled={systemReduce}
-                onChange={(e) => setReduce(e.target.checked)}
-              />
-              움직임 줄이기
-            </label>
+            <MotionToggle />
           </div>
         </details>
       </nav>
