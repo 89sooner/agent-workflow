@@ -83,7 +83,7 @@ export default function NativeSessions() {
     4000,
     refresh,
     undefined,
-    notificationPolling,
+    { background: notificationPolling },
   );
   const capabilities = usePoll<Capabilities>(
     "/api/capabilities",

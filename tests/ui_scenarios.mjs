@@ -89,9 +89,25 @@ try {
   await $('task-search').fill('not-a-task');
   await page.getByRole('button',{name:'검색 조건 초기화',exact:true}).click();
 
+  // Real worktree verification can take longer than the generic 12-second timeout.
+  const slowDetail = '**/api/tasks/UI-FOREIGN?*';
+  let reads = 0;
+  await page.route(slowDetail, async route => {
+    reads++;
+    const response = await route.fetch();
+    await new Promise(resolve => setTimeout(resolve, 13_000));
+    await route.fulfill({response});
+  });
   await page.goto(f.url+'/mission?'+new URLSearchParams({ledger:f.foreign,task:'UI-FOREIGN'}));
   await until(async()=>await $('ledger').inputValue()===f.foreign,'explicit foreign ledger');
   await openManagement();
+  const preview = panel().getByLabel('작업 기록 요약');
+  await preview.getByText('읽기 전용 작업',{exact:true}).waitFor();
+  assert.equal(await panel().getByLabel('작업 재개 정보').count(),0,'no unverified evidence in the preview');
+  await panel().getByLabel('작업 재개 정보').waitFor({timeout:20_000});
+  assert.equal(reads,1,'a slow detail read completes once');
+  assert.equal(await preview.count(),0);
+  await page.unroute(slowDetail);
   assert.equal(await button('워크플로 실행').count(),0,'foreign ledger cannot execute');
   await choose('UI-RECOVERY');
   const resumePanel = panel().getByRole('region',{name:'작업 재개 정보',exact:true});
