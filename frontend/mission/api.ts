@@ -50,7 +50,7 @@ export function usePoll<T>(
   interval: number,
   refresh: number,
   validate?: (v: unknown) => void,
-  background = false,
+  { background = false, timeoutMs = 12_000 }: { background?: boolean; timeoutMs?: number } = {},
 ) {
   const [result, setResult] = useState<{
     url: string | null;
@@ -81,7 +81,7 @@ export function usePoll<T>(
       const ticket = ++generation,
         request = new AbortController();
       controller = request;
-      const timeout = setTimeout(() => request.abort(), 12000);
+      const timeout = setTimeout(() => request.abort(), timeoutMs);
       try {
         const data = await get<T>(url!, request.signal, validate);
         if (!disposed && ticket === generation) {
@@ -138,7 +138,7 @@ export function usePoll<T>(
       controller?.abort();
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [url, interval, refresh, validate, background]);
+  }, [url, interval, refresh, validate, background, timeoutMs]);
   return result.url === url
     ? result
     : { url, data: null, error: "", at: 0, loading: !!url, fresh: false };

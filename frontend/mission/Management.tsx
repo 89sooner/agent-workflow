@@ -1421,6 +1421,9 @@ function Workspace({
       : null,
     7000,
     refresh + revision,
+    undefined,
+    // Revalidating code, references and protected paths can exceed the normal poll timeout.
+    { timeoutMs: 60_000 },
   );
   const [sending, setBusy] = useState(false),
     [notice, setNotice] = useState(""),
@@ -1470,6 +1473,9 @@ function Workspace({
   };
   const selected = detail.data?.task.id === taskId ? detail.data : null;
   const tasks = snapshot?.tasks || [];
+  const preview = !selected && snapshot?.ledger === ledger
+    ? tasks.find(task => task.id === taskId)
+    : undefined;
   const visible = new Set(
     tasks
       .filter(
@@ -1540,8 +1546,16 @@ function Workspace({
       )}
       {!snapshot && !state.error && <p role="status">원장을 불러오는 중…</p>}
       {snapshot?.read_only && <p className="mg-muted">조회 전용 원장</p>}
+      {preview && (
+        <section className="mg-block" aria-label="작업 기록 요약">
+          <h3>{preview.goal}</h3>
+          <p className="mg-muted">
+            <code>{preview.id}</code> · 원장 기록 · {label(preview.hold ? "held" : preview.status)}
+          </p>
+        </section>
+      )}
       {taskId && !selected && !detail.error && (
-        <p role="status">선택한 작업을 불러오는 중…</p>
+        <p role="status">현재 코드와 검사 근거를 대조하고 있습니다. 큰 작업은 시간이 더 걸릴 수 있습니다.</p>
       )}
       {detail.error && (
         <p role="alert" className="mg-error">
