@@ -413,6 +413,28 @@ try {
     );
   await page.getByText("3D를 표시할 수 없습니다.", { exact: false }).waitFor();
   assert((await page.locator(".graph-node").count()) > 0);
+  // Lose the actual context in the gap between starting a draw and allocating
+  // the first shader. The webglcontextlost event is delivered asynchronously.
+  const duringDraw = await context.newPage();
+  duringDraw.on("pageerror", (error) => errors.push(error.message));
+  await duringDraw.addInitScript(() => {
+    const proto = WebGL2RenderingContext.prototype;
+    const create = proto.createShader;
+    proto.createShader = function (type) {
+      if (this.canvas.closest?.(".room-canvas")) {
+        proto.createShader = create;
+        this.getExtension("WEBGL_lose_context").loseContext();
+        window.__lostDuringDraw = this.isContextLost();
+      }
+      return create.call(this, type);
+    };
+  });
+  await duringDraw.goto(f.url + "/mission?ledger=" + f.ledger);
+  await until(() => duringDraw.evaluate(() => window.__lostDuringDraw));
+  await duringDraw.locator(".room-fallback").waitFor();
+  await duringDraw.locator(".graph-node").first().click();
+  await duringDraw.locator(".inspector .identity-card").waitFor();
+  await duringDraw.close();
   assert.deepEqual(mutations, [], "mission UI is observation only");
   assert.deepEqual(external, [], "all assets local");
   assert.deepEqual(errors, []);
@@ -439,6 +461,7 @@ try {
         "mobile overflow",
         "keyboard",
         "WebGL fallback",
+        "context loss during shader allocation",
         "zero writes",
         "zero remote assets",
         "zero console errors",

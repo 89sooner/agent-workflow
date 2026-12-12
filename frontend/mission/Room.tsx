@@ -26,7 +26,22 @@ import { roomZone, roomLayout, type RoomZone } from "./rooms";
 import { createJourney, retarget, stepJourney, type Point } from "./travel";
 function ContextHealth({ onLost }: { onLost: () => void }) {
   const { gl } = useThree();
-  useEffect(() => {
+  // Positive priority replaces Fiber's automatic draw. The browser can lose
+  // the context before the loss event, even in the middle of shader setup.
+  useFrame(({ scene, camera }) => {
+    const context = gl.getContext();
+    if (context.isContextLost()) {
+      onLost();
+      return;
+    }
+    try {
+      gl.render(scene, camera);
+    } catch (error) {
+      if (!context.isContextLost()) throw error;
+      onLost();
+    }
+  }, 1);
+  useLayoutEffect(() => {
     const canvas = gl.domElement;
     const lost = (event: Event) => {
       event.preventDefault();
