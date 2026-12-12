@@ -3,7 +3,6 @@ from pathlib import Path
 import shlex
 import sqlite3
 import subprocess
-import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -29,6 +28,48 @@ class NativeTests(unittest.TestCase):
         data.update(extra)
         self.assertTrue(native.ingest(self.home, self.project, data))
         return native.snapshot(self.home, None, refresh=False)
+
+    def test_select_history_is_read_only_and_matches_existing_snapshot(self):
+        self.assertEqual(native.history(self.root / "empty", "a"), [])
+        self.assertFalse((self.root / "empty").exists())
+        self.event("SessionStart", session_id="ignored")
+        selected = self.event("PermissionRequest")["sessions"][0]["id"]
+        original = native.snapshot(self.home, None, selected, refresh=False)
+        with patch.object(native, "database", side_effect=AssertionError):
+            self.assertEqual(native.history(self.home, selected), original["history"])
+            self.assertEqual(native.history(self.home, "missing"), [])
+        self.assertEqual([row["event"] for row in original["history"]], ["PermissionRequest"])
+
+    def test_poll_batches_one_source_without_duplicate_history(self):
+        from agent_workflow import opencode
+        from unittest.mock import Mock
+        observer = Mock()
+        observer.view.return_value = {"tasks": [
+            {"id": str(i), "goal": "test", "status": "running", "project": str(self.project)} for i in range(20)
+        ]}
+        with patch.object(opencode, "sources", return_value=[{"id": "test"}]), \
+                patch.object(opencode, "Client") as client, patch.object(native, "database", wraps=native.database) as db:
+            client.return_value.waits.return_value = []
+            first = native.snapshot(self.home, observer)
+            second = native.snapshot(self.home, observer)
+            self.assertEqual(db.call_count, 2)
+            self.assertEqual(len(first["sessions"]), 20)
+            self.assertTrue(all(s["fresh"] for s in second["sessions"]))
+            self.assertEqual([s["state_since"] for s in first["sessions"]],
+                             [s["state_since"] for s in second["sessions"]])
+        c = native.database(self.home)
+        self.addCleanup(c.close)
+        self.assertEqual(c.execute("SELECT count(*) FROM history").fetchone()[0], 20)
+
+    def test_pruning_noncontiguous_events_keeps_latest_records_and_transitions(self):
+        with patch.object(native, "MAX_EVENTS", 4), patch.object(native, "MAX_SESSIONS", 2):
+            for key in ["first", "lost", "first", "last", "first", "last"]:
+                self.event("SessionStart", session_id=key)
+        c = native.database(self.home)
+        self.addCleanup(c.close)
+        self.assertEqual([r[0] for r in c.execute("SELECT seq FROM history ORDER BY seq")], [3, 4, 5, 6])
+        self.assertEqual(c.execute("SELECT count(*) FROM session_transitions").fetchone()[0], 2)
+        self.assertEqual({r[0] for r in c.execute("SELECT native_id FROM sessions")}, {"first", "last"})
 
     def test_metadata_states_and_no_workflow_ledger(self):
         for event, expected in [("SessionStart","idle"),("UserPromptSubmit","running"),

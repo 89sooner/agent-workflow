@@ -1,6 +1,5 @@
 """Actual SQLite/HTTP/Chromium acceptance; synthetic subprocess agents, isolated state only."""
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys

@@ -15,7 +15,7 @@ import sys
 from . import __version__
 from .communication import AGENT_COMMUNICATION_POLICY
 from .core import (Store, WaitingForInput, WorkflowError, atomic_write, complete, create_task,
-                   encode, now, snapshot)
+                   encode, new_task_id, now, snapshot)
 from .runner import RESULT_SCHEMA, brief, execute, record_review, run_checks
 from .task_observation import freshness, observe
 
@@ -105,7 +105,7 @@ def parser():
         c = commands.add_parser(name, help=description)
         actions = c.add_subparsers(dest="operation", required=True)
         sub = actions.add_parser("create")
-        sub.add_argument("id")
+        sub.add_argument("id", nargs="?", help="생략하면 새 작업 ID 자동 생성")
         sub.add_argument("--profile", required=True)
         sub.add_argument("--goal", required=True)
         sub.add_argument("--criterion", action="append", default=[])
@@ -182,6 +182,8 @@ def parser():
     c.add_argument("id")
     c = commands.add_parser("pickup", help="현재 브랜치의 마지막 인계 및 저장 후 Git 상태 변화 확인")
     c.add_argument("--project", default=".")
+    c.add_argument("--goal", help="목표 원문이 일치하는 작업만 조회합니다. 격리된 작업 폴더도 별도로 찾습니다.")
+    c.add_argument("--compact", action="store_true", help="코드 지문 계산 없이 작업 후보와 조회 명령만 표시")
     c.add_argument("--classic", action="store_true", help="기존 체크포인트 형식으로 조회")
     c.add_argument("--measure", action="store_true", help="이 재개의 첫 작업 시작까지 측정")
     c = commands.add_parser("resume-time", help="현재 작업 트리·브랜치의 재개 및 마감 시간 측정")
@@ -245,7 +247,7 @@ def parser():
     c = commands.add_parser("browser-check", help="격리 HTTP 화면의 Playwright 수용 검사")
     c.add_argument("--file", type=Path, required=True)
     c = commands.add_parser("create", help="기존 WP/문서를 참조하는 작업 등록")
-    c.add_argument("id")
+    c.add_argument("id", nargs="?", help="생략하면 새 작업 ID 자동 생성")
     c.add_argument("--project")
     c.add_argument("--profile", help="저장한 프로젝트 설정 사용")
     c.add_argument("--isolate", action=argparse.BooleanOptionalAction, default=None)
@@ -395,9 +397,10 @@ def dispatch(args):
         try:
             if args.operation == "create":
                 domain = {"instrument": args.instrument, "milestone": args.milestone} if args.command == "katakuri-goal" else {}
-                created = engine.create(store, args.id, args.profile, args.goal, args.criterion,
+                created = engine.create(store, args.id if args.id is not None else new_task_id(), args.profile, args.goal, args.criterion,
                                         args.check_group, args.max_reported_tokens, **domain)
-                return engine.status(created)
+                from .connections import resume_links
+                return {**engine.status(created), **resume_links(store.home, created["id"])}
             task = store.get(args.id)
             engine.contract(task)
             if args.operation == "run":
@@ -483,7 +486,8 @@ def dispatch(args):
         from .session_notes import close_note, pickup
         if args.command == "close-session":
             return close_note(args.home, args.project, args.summary, args.next_action, args.worklog_dir)
-        return pickup(args.home, args.project, measure=args.measure, classic=args.classic)
+        return pickup(args.home, args.project, measure=args.measure, classic=args.classic,
+                      goal=args.goal, compact=args.compact)
     if args.command == "resume-time":
         from . import resume_metrics
         if args.operation == "start":
@@ -546,7 +550,13 @@ def dispatch(args):
         from .connections import state_home
         serve(state_home(args.home), args.port, read_only=True)
         return {"stopped": True}
-    store = Store(args.home, read_only=args.command in ("show", "resume-view", "brief"))
+    lookup = args.command in ("show", "resume-view", "brief", "list") or (
+        args.command == "profile" and args.operation in ("list", "show"))
+    if args.command == "list" or (args.command == "profile" and args.operation == "list"):
+        from .connections import state_home
+        if not (state_home(args.home) / "state.sqlite3").is_file():
+            return []
+    store = Store(args.home, read_only=lookup)
     try:
         if args.command == "batch":
             from . import scheduling
@@ -600,19 +610,23 @@ def dispatch(args):
             return [{k: t[k] for k in ("id", "status", "goal", "project", "owner", "reviewer", "updated_at")}
                     for t in store.all()]
         if args.command == "create":
+            task_id = args.id if args.id is not None else new_task_id()
             if args.profile:
                 if args.project:
                     raise WorkflowError("프로필의 project를 사용합니다. --project와 함께 지정하지 마세요.")
                 from .workspaces import create_from_profile
-                return create_from_profile(store, args.id, args.profile, args.goal, args.criterion,
+                task = create_from_profile(store, task_id, args.profile, args.goal, args.criterion,
                                            args.ref, [argv_from(x) for x in args.check], args.owner,
                                            args.reviewer, args.scope, args.isolate, check_groups=args.check_group,
                                            recommendation_id=args.recommendation)
-            if args.isolate:
-                raise WorkflowError("자동 worktree는 --profile과 함께 사용하세요.")
-            return create_task(store, args.id, args.project or ".", args.goal, args.criterion,
-                               args.ref, [argv_from(x) for x in args.check], args.owner or "claude",
-                               args.reviewer or "codex", args.scope)
+            else:
+                if args.isolate:
+                    raise WorkflowError("자동 worktree는 --profile과 함께 사용하세요.")
+                task = create_task(store, task_id, args.project or ".", args.goal, args.criterion,
+                                   args.ref, [argv_from(x) for x in args.check], args.owner or "claude",
+                                   args.reviewer or "codex", args.scope)
+            from .connections import resume_links
+            return {**task, **resume_links(store.home, task_id)}
         task = store.get(args.id)
         if args.command in {"hold", "unhold"}:
             from .core import set_hold, clear_hold

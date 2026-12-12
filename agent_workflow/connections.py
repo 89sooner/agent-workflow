@@ -6,12 +6,12 @@ import fcntl
 import hashlib
 import json
 import os
+import shlex
 from pathlib import Path
 import sqlite3
 import subprocess
-import uuid
 
-from .core import Store, WorkflowError, atomic_write, create_task, now, project_root
+from .core import Store, WorkflowError, atomic_write, create_task, new_task_id, now, project_root
 
 
 def state_home(home=None):
@@ -27,6 +27,19 @@ def ledger_home(home):
 def ledger_id(home):
     path = (ledger_home(home) / "state.sqlite3").resolve()
     return "ledger-" + hashlib.sha256(os.fsencode(path)).hexdigest()[:20]
+
+
+def dashboard_path(ledger, task_id, *, manage=False):
+    from urllib.parse import urlencode
+    query = {"ledger": ledger, "task": task_id}
+    if manage:
+        query["view"] = "manage"
+    return "/mission?" + urlencode(query)
+
+
+def resume_links(home, task_id):
+    return {"resume": shlex.join(["agent-workflow", "--home", str(home), "resume-view", task_id]),
+            "dashboard_path": dashboard_path(ledger_id(home), task_id, manage=True)}
 
 
 def task_key(home, task_id):
@@ -306,7 +319,7 @@ def start_registered(home, goal, project=".", criteria=None, *, checks=(), owner
     names = {role: value for role, value in (("implement", name), ("review", reviewer_name)) if value is not None}
     if any(not isinstance(value, str) or not value.strip() or len(value) > 120 or any(ord(c) < 32 for c in value) for value in names.values()):
         raise WorkflowError("에이전트 이름은 제어문자 없는 1~120자 문자열입니다.")
-    task_id = "AW-" + now()[:10].replace("-", "") + "-" + uuid.uuid4().hex[:12]
+    task_id = new_task_id()
     profile = record.get("profile")
     if profile:
         saved = _read_profile(Path(target), profile, project)
@@ -330,6 +343,7 @@ def start_registered(home, goal, project=".", criteria=None, *, checks=(), owner
             store.save(task, "agent_names_assigned", {"names": names})
         return {"task": task, "ledger_id": ledger_id(target), "state_home": str(store.home),
                 "task_key": task_key(target, task_id), "execution_started": False,
+                **resume_links(target, task_id),
                 "next": "등록 완료. brief로 인계하거나 run/queue로 명시적으로 실행하세요."}
     finally:
         store.close()

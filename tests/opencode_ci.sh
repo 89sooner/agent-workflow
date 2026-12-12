@@ -10,12 +10,25 @@ server_pid=
 cleanup() {
   if [[ -n $server_pid ]]; then
     kill "$server_pid" 2>/dev/null || true
+    # A stuck test server must not hide a failed assertion until the CI job times out.
+    for ((i=0; i<50; i++)); do
+      kill -0 "$server_pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    if kill -0 "$server_pid" 2>/dev/null; then
+      kill -KILL "$server_pid" 2>/dev/null || true
+    fi
     wait "$server_pid" 2>/dev/null || true
   fi
   rm -rf "$sandbox"
 }
 trap cleanup EXIT
 git -C "$project" init --quiet
+# Preinstall the matching SDK so 1.x need not resolve dependencies during observation.
+if [[ $version == 1.3.17 ]]; then
+  npm install --prefix "$sandbox/config/opencode" --save-exact --ignore-scripts \
+    --no-audit --no-fund "@opencode-ai/plugin@$version"
+fi
 (
   cd "$project"
   exec env -i PATH="$PATH" HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" \

@@ -1,7 +1,6 @@
 """User-selected evidence, stored outside workflow execution ledgers."""
 import hashlib
 import json
-from pathlib import Path
 import re
 import sqlite3
 import time

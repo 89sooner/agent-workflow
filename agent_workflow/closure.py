@@ -11,7 +11,7 @@ import shlex
 import stat
 from zoneinfo import ZoneInfo
 
-from .core import WorkflowError, atomic_write, encode, ensure_not_held, now
+from .core import WorkflowError, atomic_write, ensure_not_held, now
 
 
 def plain(value):

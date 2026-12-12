@@ -1,4 +1,4 @@
-import type { Task, Trace, Span, Graph, Node, Event } from "./types";
+import type { Task, Trace, Span, Graph, Node, Event, Actor } from "./types";
 export const labels: Record<string, string> = {
   native_session: "OpenCode 세션",
   opencode_message: "OpenCode 응답",
@@ -165,24 +165,37 @@ export function atEvent(trace: Trace, seq: number | null): Trace {
       })),
   };
 }
+export function spanNode(span: Span, actor?: Actor, x = 0, y = 0): Node {
+  return {
+    id: span.id,
+    taskId: span.task_id,
+    actorId: span.actor,
+    label: actor?.label || span.label,
+    role: span.role,
+    status: span.status,
+    kind: actor?.kind || "service",
+    span,
+    actor,
+    x,
+    y,
+  };
+}
+
 export function graphOf(
   trace: Trace,
   tasks: Task[],
   focusTask?: string,
   selected?: string | null,
 ): Graph {
+  const runningTasks = new Set(
+    trace.spans.filter((s) => s.status === "running").map((s) => s.task_id),
+  );
+  const actors = new Map(trace.actors.map((actor) => [actor.id, actor]));
   const ranked = [...tasks]
     .sort(
       (a, b) =>
         Number(b.id === focusTask) - Number(a.id === focusTask) ||
-        Number(
-          trace.spans.some((s) => s.task_id === b.id && s.status === "running"),
-        ) -
-          Number(
-            trace.spans.some(
-              (s) => s.task_id === a.id && s.status === "running",
-            ),
-          ) ||
+        Number(runningTasks.has(b.id)) - Number(runningTasks.has(a.id)) ||
         String(b.updated_at || "").localeCompare(String(a.updated_at || "")) ||
         a.id.localeCompare(b.id),
     )
@@ -210,20 +223,9 @@ export function graphOf(
             .slice(0, 8)
             .sort((a, b) => a.sequence - b.sequence);
     visible.forEach((s, col) => {
-      const actor = trace.actors.find((a) => a.id === s.actor);
-      nodes.push({
-        id: s.id,
-        taskId: task.id,
-        actorId: s.actor,
-        label: actor?.label || s.label,
-        role: s.role,
-        status: s.status,
-        kind: actor?.kind || "service",
-        span: s,
-        actor,
-        x: 190 + col * 226,
-        y: 76 + row * 148,
-      });
+      nodes.push(
+        spanNode(s, actors.get(s.actor), 190 + col * 226, 76 + row * 148),
+      );
     });
     if (!all.length) {
       const assigned = trace.actors.filter(

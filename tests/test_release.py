@@ -1,5 +1,4 @@
 """Release acceptance tests: local Git effects and mocked GitHub boundaries."""
-import json
 import subprocess
 from pathlib import Path
 import sys

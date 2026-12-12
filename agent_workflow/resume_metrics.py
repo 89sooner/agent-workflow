@@ -124,6 +124,9 @@ def start_pickup(home, result, started, *, classic=False):
                            "verification": task["evidence"]["verification"]} for task in result["registered_tasks"]]}
     if not classic:
         evidence["variant"] = "structured"
+        if result.get("related_worktrees"):
+            related = json.dumps(result["related_worktrees"], sort_keys=True)
+            evidence["related_digest"] = hashlib.sha256(related.encode()).hexdigest()
         # Bind the displayed packets (including independent hold state) without
         # copying task text or file paths into the measurement database.
         for entry, task in zip(evidence["tasks"], result["registered_tasks"]):

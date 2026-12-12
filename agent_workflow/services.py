@@ -4,7 +4,6 @@ from __future__ import annotations
 import contextlib
 import http.client
 import os
-from pathlib import Path
 import signal
 import socket
 import subprocess

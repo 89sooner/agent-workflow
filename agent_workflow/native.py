@@ -1,8 +1,8 @@
 """Local native-session observation, isolated from workflow tasks/jobs."""
+from contextlib import closing, contextmanager
 from functools import lru_cache
 import hashlib
 import json
-import os
 from pathlib import Path
 import shlex
 import sqlite3
@@ -135,34 +135,50 @@ def clean(value, limit=160):
     return "".join(ch for ch in str(value or "") if ord(ch) >= 32)[:limit]
 
 
-def record(home, provider, source, native_id, project, name, state, event,
-           tool="", parent="", model="", only_if_new=False):
+@contextmanager
+def _record_batch(home):
+    """Commit one observation atomically, including its retention limits."""
+    with closing(database(home)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        yield db
+        # Session eviction leaves gaps, so count actual rows rather than subtracting sequence numbers.
+        db.execute("""DELETE FROM history WHERE seq <=
+                      (SELECT seq FROM history ORDER BY seq DESC LIMIT 1 OFFSET ?)""", (MAX_EVENTS,))
+        evicted = db.execute("""DELETE FROM sessions WHERE id IN
+            (SELECT id FROM sessions ORDER BY last_seen DESC, rowid DESC LIMIT -1 OFFSET ?)""",
+            (MAX_SESSIONS,)).rowcount
+        if evicted:
+            db.execute("DELETE FROM history WHERE session_id NOT IN (SELECT id FROM sessions)")
+            db.execute("DELETE FROM session_transitions WHERE session_id NOT IN (SELECT id FROM sessions)")
+
+
+def _record(db, provider, source, native_id, project, name, state, event,
+            tool="", parent="", model="", only_if_new=False):
     identifier = hashlib.sha256((provider + "\0" + source + "\0" + native_id).encode()).hexdigest()[:32]
     timestamp = time.time()
-    c = database(home)
-    try:
-        with c:
-            c.execute("BEGIN IMMEDIATE")
-            old = c.execute("SELECT * FROM sessions WHERE id=?", (identifier,)).fetchone()
-            if old and only_if_new:
-                return None
-            if not old or old["state"] != state:
-                c.execute("INSERT OR REPLACE INTO session_transitions VALUES(?,?,?)",
-                          (identifier, state, timestamp))
-            if not old or old["state"] != state or old["tool"] != tool or provider in {"claude", "codex"} or event in {"tool.execute.before", "tool.execute.after"}:
-                c.execute("INSERT INTO history(session_id,at,event,state,tool) VALUES(?,?,?,?,?)",
-                          (identifier, timestamp, clean(event), state, clean(tool)))
-            c.execute("""INSERT OR REPLACE INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-                      (identifier, provider, source, clean(native_id), project, clean(name) or (old["name"] if old else provider.title() + " · " + clean(native_id)[:12]), state,
-                       timestamp, clean(tool), clean(parent) or (old["parent"] if old else ""),
-                       clean(model) or (old["model"] if old else "")))
-            c.execute("DELETE FROM history WHERE seq NOT IN (SELECT seq FROM history ORDER BY seq DESC LIMIT ?)", (MAX_EVENTS,))
-            c.execute("DELETE FROM sessions WHERE id NOT IN (SELECT id FROM sessions ORDER BY last_seen DESC LIMIT ?)", (MAX_SESSIONS,))
-            c.execute("DELETE FROM history WHERE session_id NOT IN (SELECT id FROM sessions)")
-            c.execute("DELETE FROM session_transitions WHERE session_id NOT IN (SELECT id FROM sessions)")
-    finally:
-        c.close()
+    old = db.execute("SELECT * FROM sessions WHERE id=?", (identifier,)).fetchone()
+    if old and only_if_new:
+        return None
+    changed = not old or old["state"] != state
+    if changed:
+        db.execute("INSERT OR REPLACE INTO session_transitions VALUES(?,?,?)", (identifier, state, timestamp))
+    if (changed or old["tool"] != tool or provider in {"claude", "codex"}
+            or event in {"tool.execute.before", "tool.execute.after"}):
+        db.execute("INSERT INTO history(session_id,at,event,state,tool) VALUES(?,?,?,?,?)",
+                   (identifier, timestamp, clean(event), state, clean(tool)))
+    db.execute("""INSERT OR REPLACE INTO sessions VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+               (identifier, provider, source, clean(native_id), project,
+                clean(name) or (old["name"] if old else provider.title() + " · " + clean(native_id)[:12]), state,
+                timestamp, clean(tool), clean(parent) or (old["parent"] if old else ""),
+                clean(model) or (old["model"] if old else "")))
     return identifier
+
+
+def record(home, provider, source, native_id, project, name, state, event,
+           tool="", parent="", model="", only_if_new=False):
+    with _record_batch(home) as db:
+        return _record(db, provider, source, native_id, project, name, state, event,
+                       tool, parent, model, only_if_new)
 
 
 def ingest(home, project, payload, provider="claude", mode="direct"):
@@ -201,6 +217,23 @@ def ingest(home, project, payload, provider="claude", mode="direct"):
     return True
 
 
+def _history(db, session_id):
+    return [dict(row) for row in db.execute(
+        "SELECT * FROM history WHERE session_id=? ORDER BY seq DESC LIMIT 200", (session_id,))]
+
+
+def history(home, session_id):
+    """Read only saved events. Selecting a session must not poll its remote source."""
+    if not session_id:
+        raise WorkflowError("관측 세션 ID가 필요합니다.")
+    path = state_home(home) / "native-observation.sqlite3"
+    if not path.is_file():
+        return []
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+        db.row_factory = sqlite3.Row
+        return _history(db, session_id)
+
+
 def snapshot(home, observer, session_id=None, refresh=True):
     from . import opencode
     observed_at = time.time()
@@ -224,12 +257,14 @@ def snapshot(home, observer, session_id=None, refresh=True):
 
                 if not waiting_complete:
                     continue  # Preserve earlier waits; partial data cannot prove resolution.
-                for task in data["tasks"]:
-                    available.add(source["id"] + "\0" + task["id"])
-                    state = {"running": "running", "idle": "idle", "retrying": "retrying"}.get(task["status"], "unknown")
-                    state = waiting.get(task["id"], state)
-                    record(home, "opencode", source["id"], task["id"], task["project"],
-                           task["goal"], state, "snapshot", parent=task.get("native_parent_id") or "")
+                # Fetch everything before acquiring a write lock. A partial source is never fresh.
+                if data["tasks"]:
+                    with _record_batch(home) as db:
+                        for task in data["tasks"]:
+                            state = {"running": "running", "idle": "idle", "retrying": "retrying"}.get(task["status"], "unknown")
+                            _record(db, "opencode", source["id"], task["id"], task["project"], task["goal"],
+                                    waiting.get(task["id"], state), "snapshot", parent=task.get("native_parent_id") or "")
+                    available.update(source["id"] + "\0" + task["id"] for task in data["tasks"])
                 if data.get("truncated"):
                     if any(data["truncated"].values()):
                         errors.append({"source": source["id"], "error": "최근 세션 조회 한도에 도달했습니다."})
@@ -248,7 +283,8 @@ def snapshot(home, observer, session_id=None, refresh=True):
         from .activity import activity
         latest_events = {r[0]: r[1] for r in c.execute(
             "SELECT h.session_id,h.event FROM history h JOIN (SELECT session_id,MAX(seq) seq FROM history GROUP BY session_id) last ON last.seq=h.seq")}
-        registered = {(s.get("provider", "claude"), s["project"]) for s in sources(home)}
+        registrations = sources(home)
+        registered = {(s.get("provider", "claude"), s["project"]) for s in registrations}
         now = time.time()
         identity_bucket = int(time.monotonic() // 30)
         for row in rows:
@@ -263,9 +299,8 @@ def snapshot(home, observer, session_id=None, refresh=True):
             row["freshness_reason"] = "observed" if fresh else "source_unavailable" if row["provider"] == "opencode" and not row["source"].startswith("plugin:") else "not_registered" if (row["provider"], row["project"]) not in registered else "event_expired"
             if not fresh and row["state"] != "ended":
                 row["state"] = "unknown"
-        history = [dict(r) for r in c.execute(
-            "SELECT * FROM history WHERE session_id=? ORDER BY seq DESC LIMIT 200", (session_id,))] if session_id else []
-        return {"sessions": rows, "history": history, "errors": errors, "sources": sources(home),
+        events = _history(c, session_id) if session_id else []
+        return {"sessions": rows, "history": events, "errors": errors, "sources": registrations,
                 "limits": {"sessions": MAX_SESSIONS, "events": MAX_EVENTS, "history": 200}, "observed_at": observed_at}
     finally:
         c.close()

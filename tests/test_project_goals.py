@@ -45,6 +45,14 @@ class ProjectGoalTests(unittest.TestCase):
     def create(self, *args):
         return self.cli("goal", "create", "GEN", "--profile", "project", "--goal", "Update app.py", *args)
 
+    def test_automatic_id_is_recoverable_from_source_project(self):
+        result = self.cli("goal", "create", "--profile", "project", "--goal", "Update app.py")
+        self.assertTrue(result["id"].startswith("AW-"))
+        self.assertEqual(result["agent_calls"], 0)
+        lookup = self.cli("pickup", "--goal", "Update app.py", "--project", str(self.project))
+        self.assertEqual(lookup["guidance"]["task_id"], result["id"])
+        self.assertEqual(lookup["guidance"]["action"], "inspect_worktree")
+
     def test_plan_then_resume_using_frozen_policy_and_same_review_gate(self):
         result = self.create()
         work = Path(result["project"])

@@ -1,4 +1,4 @@
-"""Local handoffs for Git worktrees that have no registered workflow task."""
+"""Git session notes and read-only discovery of matching managed tasks."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -19,8 +19,8 @@ from contextlib import closing
 
 from . import resume_metrics
 
-from .connections import ledger_home, load_registry, project_key, state_home
-from .core import Store, WorkflowError, atomic_write, now, snapshot
+from .connections import ledger_home, load_registry, project_key, resume_links, state_home
+from .core import Store, WorkflowError, atomic_write, now, read_tasks, snapshot
 
 
 PATH_LIMIT = 100
@@ -318,11 +318,30 @@ def _evidence(task, current, problem, *, flags=None):
             "bound_via_release": bool(flags.get("evidence_bound_via_release") and not problem)}
 
 
-def _registered_tasks(home, current, *, classic=False):
-    """List recorded checkpoints in this worktree and branch. Keep lookup independent of note storage."""
+def _matching_profiles(reader, project):
+    from .profiles import list_profiles
+    for record in list_profiles(reader):
+        cfg = record["config"]
+        if cfg["project"] == project:
+            yield {"name": record["name"], "ledger": str(reader.home),
+                   "isolated": cfg.get("workspace", {}).get("isolate", True),
+                   "check_groups": sorted(cfg.get("check_groups", {})),
+                   "show": shlex.join(["agent-workflow", "--home", str(reader.home),
+                                      "profile", "show", record["name"]])}
+
+
+def _candidate(source, task):
+    return {"id": task["id"], "ledger": str(source), "goal": task["goal"], "project": task["project"],
+            "recorded_status": task["status"], "held": bool(task.get("hold")),
+            "updated_at": task.get("updated_at"), **resume_links(source, task["id"])}
+
+
+def _registered_tasks(home, current, *, classic=False, goal=None, compact=False):
+    """Only attest evidence for this exact worktree and branch."""
     primary = state_home(home)
     homes = {primary}
     unavailable = []
+    registration = None
     try:
         projects = load_registry(primary)["projects"]
     except WorkflowError:
@@ -333,38 +352,69 @@ def _registered_tasks(home, current, *, classic=False):
         for item in projects:
             if item["id"] == key:
                 homes.update(ledger_home(ledger["home"]) for ledger in item["ledgers"])
-    matches = []
+                if item.get("path") == current["project"]:
+                    registration = {k: item.get(k) for k in ("registration_home", "profile", "criteria", "scope")}
+    matches, related, profiles = [], [], []
+    executions = {}
+    params = {"project": current["project"], "branch": current["branch"] or "",
+              "head": current["head"], "goal": goal}
+    # Apply the same priority before both the per-ledger limit and global merge.
+    priority = "" if classic else "(json_extract(t.data, '$.status') = 'completed') ASC,"
+    query = f"""
+        WHERE json_extract(t.data, '$.project') = :project
+          AND (:goal IS NULL OR json_extract(t.data, '$.goal') = :goal)
+          AND (json_extract(t.data, '$.baseline.branch') = :branch
+               OR (json_extract(t.data, '$.release.commit') IS NOT NULL
+                   AND json_extract(t.data, '$.release.config.branch') = :branch))
+          AND (:branch <> '' OR json_extract(t.data, '$.baseline.head') = :head)
+        ORDER BY {priority} json_extract(t.data, '$.updated_at') DESC, t.id LIMIT 6
+    """
     for source in sorted(homes):
         db = source / "state.sqlite3"
         if not db.is_file():
             if source != primary:
                 unavailable.append(str(db))
             continue
-        query = """
-            SELECT id, data
-              FROM tasks
-             WHERE json_extract(data, '$.project') = :project
-               AND (json_extract(data, '$.baseline.branch') = :branch
-                    OR (json_extract(data, '$.release.commit') IS NOT NULL
-                        AND json_extract(data, '$.release.config.branch') = :branch))
-               AND (:branch <> '' OR json_extract(data, '$.baseline.head') = :head)
-             ORDER BY json_extract(data, '$.updated_at') DESC, id LIMIT 6
-        """
-        branch = current["branch"]
         try:
             with closing(Store(source, read_only=True)) as reader:
                 reader.db.execute("BEGIN")
-                rows = reader.db.execute(query, {"project": current["project"], "branch": branch or "",
-                                            "head": current["head"]}).fetchall()
-                # Holds and the revision counter are stored outside the task JSON.
-                for task_id, data in rows:
-                    task = json.loads(data) if classic else reader.get(task_id)
-                    matches.append((source, task_id, task))
-        except (sqlite3.Error, OSError, WorkflowError):
+                rows = list(read_tasks(reader.db, query, params, classic=classic))
+                matches.extend((source, task["id"], task) for task in rows)
+                if not classic:
+                    from .observability import open_executions
+                    profiles.extend(_matching_profiles(reader, current["project"]))
+                    # The source checkout cannot certify a managed worktree. Only return pointers.
+                    linked = list(read_tasks(reader.db, """
+                        WHERE json_extract(t.data, '$.workspace.source') = :project
+                          AND json_extract(t.data, '$.workspace.managed') = 1
+                          AND json_extract(t.data, '$.project') <> :project
+                          AND (:goal IS NULL OR json_extract(t.data, '$.goal') = :goal)
+                          AND (:goal IS NOT NULL OR json_extract(t.data, '$.status') <> 'completed')
+                        ORDER BY (json_extract(t.data, '$.status') = 'completed') ASC,
+                                 json_extract(t.data, '$.updated_at') DESC, t.id LIMIT 6
+                    """, params))
+                    related.extend(_candidate(source, task) for task in linked)
+                    states = open_executions(reader.db, {t["id"] for t in rows + linked})
+                    executions.update({(str(source), key): state for key, state in states.items()})
+        except (sqlite3.Error, OSError, WorkflowError, ValueError, TypeError, KeyError):
             unavailable.append(str(db))
-            continue
-    matches.sort(key=lambda item: item[2].get("updated_at") or "", reverse=True)
+    matches.sort(key=lambda item: (not classic and item[2].get("status") != "completed",
+                                   item[2].get("updated_at") or ""), reverse=True)
+    related.sort(key=lambda row: (row["recorded_status"] != "completed", row["updated_at"] or ""), reverse=True)
     visible = matches[:5]
+    tasks = ([_candidate(source, task) for source, _, task in visible] if compact
+             else _inspect_matches(visible, current, classic))
+    result = {"registered_tasks": tasks, "more_registered_tasks": len(matches) > 5,
+              "unavailable_ledgers": unavailable}
+    if not classic:
+        for row in tasks + related[:5]:
+            row["execution"] = executions.get((row["ledger"], row["id"]))
+        result.update(related_worktrees=related[:5], more_related_worktrees=len(related) > 5,
+                      profiles=profiles, registration=registration)
+    return result
+
+
+def _inspect_matches(visible, current, classic):
     observed, problem = None, None
     from .resume_packet import needs_fingerprint
     if any(task.get("verification") or task.get("review") or task.get("status") == "completed"
@@ -394,14 +444,45 @@ def _registered_tasks(home, current, *, classic=False):
                       "release_status": summarize_release(task),
                       "show": shlex.join(["agent-workflow", "--home", str(source), "show", task_id])}
         if view:
+            row.update(ledger=str(source), **resume_links(source, task_id))
             row["resume_packet"] = view["resume_packet"]
             row["next_action"] = view["resume_packet"]["next_action"]["text"]
         tasks.append(row)
-    return {"registered_tasks": tasks, "more_registered_tasks": len(matches) > 5,
-            "unavailable_ledgers": unavailable}
+    return tasks
 
 
-def pickup(home, project, *, measure=False, classic=False):
+def _guidance(result, goal):
+    """Only select a unique open candidate. Never turn a lookup into execution."""
+    if result["unavailable_ledgers"]:
+        return {"action": "check_ledgers"}
+    tasks = [row for row in result["registered_tasks"] if row["recorded_status"] != "completed"]
+    related = [row for row in result["related_worktrees"] if row["recorded_status"] != "completed"]
+    if len(tasks) + len(related) > 1:
+        return {"action": "choose_task"}
+    if tasks or related:
+        row = (tasks or related)[0]
+        selection = {"action": "inspect_task" if tasks else "inspect_worktree",
+                     "task_id": row["id"], "ledger": row["ledger"], "command": row["resume"],
+                     "dashboard_path": row["dashboard_path"]}
+        if related:
+            selection["project"] = row["project"]
+        if row.get("execution"):
+            selection.update(action="inspect_execution", execution=row["execution"])
+        elif "resume_packet" in row:
+            selection["next_action"] = row["resume_packet"]["next_action"]
+        return selection
+    if goal is None and result["found"]:
+        return {"action": "read_note"}
+    if result["registered_tasks"] or result["related_worktrees"]:
+        return {"action": "inspect_history"}
+    return {"action": "no_match"}
+
+
+def pickup(home, project, *, measure=False, classic=False, goal=None, compact=False):
+    if compact and (classic or measure):
+        raise WorkflowError("--compact는 후보만 조회합니다. 측정하거나 기존 형식을 보려면 이 옵션을 빼세요.")
+    if goal is not None and (classic or not goal.strip()):
+        raise WorkflowError("--goal에는 목표 원문이 필요하며 --classic과 함께 사용할 수 없습니다.")
     started = resume_metrics.wall_ms() if measure else None
     notes_root = state_home(home) / "session-notes"
     current = _snapshot(project, notes_root)
@@ -409,14 +490,22 @@ def pickup(home, project, *, measure=False, classic=False):
     project_context = [str(context_folder / name) for name in
                        ("_handoff/context-index.md", "session-summary.md", "todos.md")
                        if (context_folder / name).is_file()]
-    result = {"current": current, "project_context": project_context, **_registered_tasks(home, current, classic=classic)}
+    result = {"current": current, "project_context": project_context,
+              **_registered_tasks(home, current, classic=classic, goal=goal, compact=compact)}
     latest = _latest(_location(notes_root, current))
-    if latest is None:
+    if compact:
+        result["current"] = {k: current[k] for k in ("project", "branch", "head", "dirty_count")}
+        result["found"] = latest is not None
+        if latest:
+            result["resume"] = str(latest / "재개용.md")
+    elif latest is None:
         result.update(found=False, head_changed=None, dirty_paths_changed=None)
     else:
         note = _read(latest)
         result.update(note, found=True, head_changed=note["git"]["head"] != current["head"],
                       dirty_paths_changed=note["git"]["dirty_digest"] != current["dirty_digest"])
+    if not classic:
+        result = {"guidance": _guidance(result, goal), **result}
     if measure:
         result["measurement"] = resume_metrics.start_pickup(home, result, started, classic=classic)
     return result

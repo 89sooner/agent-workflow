@@ -1,6 +1,23 @@
 # CLI reference for agents
 
-Example task creation (replace project/WP/criteria/checks with actual task context):
+## Identify the ledger before registration
+
+```bash
+agent-workflow pickup --compact
+agent-workflow pickup --compact --goal '사용자가 확인할 결과'
+agent-workflow --home LEDGER resume-view TASK_ID
+```
+
+Use the first lookup for a general continuation. Use the second for an exact goal.
+Read `guidance` and inspect the matching task. Never interpret a lookup as an execution request.
+See the [pickup decision table](../../../docs/USER_GUIDE.ko.md#pickup).
+
+## Register a new task
+
+Omit the ID to generate one for `create`, `goal create`, or `katakuri-goal create`.
+Use an explicit ID when one exists in the work package.
+Save the returned `resume` command and `dashboard_path`.
+Use the project, criteria, and checks from the request.
 
 ```bash
 agent-workflow create WP-074 --project /path/to/project \

@@ -91,7 +91,6 @@ def managed_process(store, task, command, cwd, directory, timeout, fd, input_tex
     from .observability import process_span
     ensure_not_held(store, task)
     usage = reconcile_pending(store, task)
-    policy = execution_config(task.get("execution"))
     timeout = min(timeout, remaining(task))
     if agent:
         ensure_call_budget(task)

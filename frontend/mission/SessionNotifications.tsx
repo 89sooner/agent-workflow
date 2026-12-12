@@ -53,7 +53,7 @@ export function SessionNotifications({sessions,fresh,observedAt,onEnabledChange}
       setNotice(navigator.locks?'새 상태 변화부터 알립니다.':'탭 간 중복 방지를 지원하지 않아 화면 안 알림만 제공합니다.');
     }catch{setNotice('알림 권한을 요청하지 못했습니다. 확인 요청함을 사용하세요.')}
   }
-  return <section className="panel"><button onClick={()=>void toggle()}>{enabled?'알림 끄기':'알림 켜기'}</button>
+  return <section className="panel native-notifications"><button onClick={()=>void toggle()}>{enabled?'알림 끄기':'알림 켜기'}</button>
     <p>입력·승인·오류·세션 종료의 새 관측 전이를 알립니다. 브라우저가 열린 동안 동작합니다.</p>
     {notice&&<p role="status">{notice}</p>}
   </section>

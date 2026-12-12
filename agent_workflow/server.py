@@ -16,7 +16,7 @@ import time
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import __version__
-from .core import Store, WorkflowError, atomic_write, encode, now, snapshot
+from .core import Store, WorkflowError, atomic_write, encode, new_task_id, now
 from .daemon import cancel, enqueue, list_jobs, run_daemon, stop_job, resume_job
 
 
@@ -154,7 +154,8 @@ def handler(home, token, *, read_only=False, observer=False):
                 parsed = urlparse(self.path)
                 path = unquote(parsed.path)
                 if path in ("/", "/mission", "/mission/", "/sessions", "/overview",
-                            "/static/mission.js", "/static/mission.css", "/static/MISSION_LICENSES.txt", "/static/mission-icon.svg"):
+                            "/static/mission.js", "/static/mission-chunk.js", "/static/mission-Room.js",
+                            "/static/mission.css", "/static/MISSION_LICENSES.txt", "/static/mission-icon.svg"):
                     name = path.rsplit("/", 1)[-1] if path.startswith("/static/") else "mission.html"
                     mime = "text/html" if name.endswith(".html") else "text/javascript" if name.endswith(".js") else "text/css" if name.endswith(".css") else "image/svg+xml" if name.endswith(".svg") else "text/plain"
                     return self.response((assets / name).read_bytes(), content_type=mime + "; charset=utf-8")
@@ -197,6 +198,9 @@ def handler(home, token, *, read_only=False, observer=False):
                     except (WorkflowError, OSError, sqlite3.Error, ValueError):
                         result.update(ledgers=[], sources_error="등록 원장 목록을 조회할 수 없습니다. 연결 설정을 확인하세요.")
                     return self.response(result)
+                if path == "/api/native/history":
+                    from .native import history
+                    return self.response({"history": history(home, query.get("session", [None])[0])})
                 if path == "/api/native/sessions":
                     from .native import snapshot
                     with native_lock:
@@ -238,13 +242,14 @@ def handler(home, token, *, read_only=False, observer=False):
                         return self.response({"tasks": [], "actors": [], "spans": [], "edges": [], "events": [],
                                               "executions": [], "runs": [], "counts": {}, "truncated": False})
                     raise WorkflowError("연결된 원장이 없습니다. connect로 프로젝트를 연결하세요.")
-                store = Store(ledger_home, read_only=effective_read_only or path.startswith("/api/tasks/"))
+                # GET may read the writable ledger, but must not take a writer lock or initialize tables.
+                store = Store(ledger_home, read_only=True)
+                store.db.execute("BEGIN")
                 if path == "/api/project-observability":
                     from .observability import project_view
                     return self.response(project_view(store, query.get("project", [None])[0]))
                 if path in {"/api/observability", "/api/observability/export"}:
                     from .observability import view
-                    query = parse_qs(parsed.query)
                     task_id = query.get("task_id", [None])[0]
                     if not task_id:
                         raise WorkflowError("task_id가 필요합니다.")
@@ -277,9 +282,10 @@ def handler(home, token, *, read_only=False, observer=False):
                         task["project_key"] = key
                         task["task_key"] = task_key(ledger_home, task["id"])
                     if query.get("compact") == ["1"]:
-                        tasks = [{key: task.get(key) for key in (
-                            "id", "goal", "project", "project_source", "project_key", "task_key", "status", "owner", "reviewer",
-                            "agent_names", "hold", "updated_at", "revision", "release", "blocker")} for task in tasks]
+                        from .observability import task_summary
+                        tasks = [{**task_summary(task), **{key: task.get(key) for key in (
+                            "project", "project_source", "project_key", "task_key", "agent_names", "revision", "release",
+                            "blocker")}} for task in tasks]
                         for task in tasks:
                             release = task.get("release")
                             if release:
@@ -315,7 +321,6 @@ def handler(home, token, *, read_only=False, observer=False):
                     from .recommendation_records import show
                     return self.response(show(store.home, path.removeprefix("/api/recommendations/")))
                 if path.startswith("/api/tasks/"):
-                    store.db.execute("BEGIN")
                     task = store.get(path.removeprefix("/api/tasks/"))
                     from .task_observation import observe
                     view = observe(task, store.home)
@@ -328,7 +333,8 @@ def handler(home, token, *, read_only=False, observer=False):
                     from .recommendation_records import task_summary
                     from . import goals
                     progress = goals.status(task) if goals.state(task) is not None else None
-                    return self.response({"task": task, "goal_mode": progress,
+                    from .connections import resume_links
+                    return self.response({"task": task, "goal_mode": progress, **resume_links(store.home, task["id"]),
                                           "katakuri_goal": progress if goals.kind(task) == "katakuri" else None, **view,
                                           "release_status": summarize_release(task),
                                           "recommendation": task_summary(store, task),
@@ -438,7 +444,7 @@ def handler(home, token, *, read_only=False, observer=False):
                 if self.path in {"/api/tasks", "/api/goals", "/api/katakuri-goals"}:
                     from .workspaces import create_from_profile
                     from .profiles import identifier, keys, strings
-                    task_id = identifier(data.get("id") or ("AW-" + __import__("uuid").uuid4().hex[:16]))
+                    task_id = identifier(data.get("id") or new_task_id())
                     profile = identifier(data.get("profile"))
                     goal = data.get("goal")
                     criteria = strings(data.get("criteria", []), "criteria")

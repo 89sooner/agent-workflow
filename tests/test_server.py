@@ -45,6 +45,32 @@ class DashboardTests(unittest.TestCase):
         except HTTPError as exc:
             return exc.code, exc.read(), exc.headers
 
+    def test_management_polls_do_not_initialize_or_lock_the_writer(self):
+        from agent_workflow.core import set_hold
+        store = Store(self.home)
+        self.addCleanup(store.close)
+        set_hold(store, "WEB-1", "잠시 보류")
+        before = list(store.db.iterdump())
+        store.db.execute("BEGIN IMMEDIATE")
+        try:
+            for path in ["/api/state?compact=1", "/api/observability?task_id=WEB-1",
+                         "/api/project-observability", "/api/overview"]:
+                status, body, _ = self.request(path)
+                self.assertEqual(status, 200)
+                result = json.loads(body)
+                if path == "/api/overview":
+                    item, = result["items"]
+                    self.assertEqual(item["state"], "held")
+                    self.assertIn("view=manage", item["href"])
+                    self.assertNotIn("잠시 보류", body.decode())
+                else:
+                    item = result["task"] if "task" in result else result["tasks"][0]
+                    self.assertEqual(item["hold"]["reason"], "잠시 보류")
+                self.assertTrue(item["attention"])
+        finally:
+            store.db.rollback()
+        self.assertEqual(before, list(store.db.iterdump()))
+
     def test_live_state_and_static_assets(self):
         code, body, headers = self.request("/api/state")
         self.assertEqual(code, 200)
@@ -59,6 +85,8 @@ class DashboardTests(unittest.TestCase):
     def test_react_mission_assets_are_local_and_allowlisted(self):
         for path, mime in (("/mission", "text/html"), ("/mission/", "text/html"),
                            ("/static/mission.js", "text/javascript"),
+                           ("/static/mission-chunk.js", "text/javascript"),
+                           ("/static/mission-Room.js", "text/javascript"),
                            ("/static/mission.css", "text/css"),
                            ("/static/mission-icon.svg", "image/svg+xml"),
                            ("/static/MISSION_LICENSES.txt", "text/plain")):
