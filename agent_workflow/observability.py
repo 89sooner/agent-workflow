@@ -280,6 +280,8 @@ def process_span(store, task, directory, command, agent=None, role=None, model=N
             process_result = result.get("outcome") or {}
             status = error or ("succeeded" if process_result.get("exit_code") == 0 and not process_result.get("timed_out") else "failed")
             data["usage"] = result.get("usage")
+            if result.get("native_session_id") and "agent_identity" in data:
+                data["agent_identity"]["native_session_id"] = result["native_session_id"]
             data["process"] = {key: process_result.get(key) for key in ("exit_code", "timed_out", "seconds")}
             if result.get("error"):
                 data["error"] = result["error"]

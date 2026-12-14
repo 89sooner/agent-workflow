@@ -8,7 +8,7 @@ import os
 def install(home, root):
     source = root / "skills/agent-workflow"
     targets = [(home / ".local/bin/agent-workflow", root / "bin/agent-workflow")]
-    for profile in (".codex", ".claude", ".claude-soonho", ".claude-alex"):
+    for profile in (".codex", ".claude", ".claude-soonho", ".claude-alex", ".config/opencode"):
         if (home / profile).is_dir():
             targets.append((home / profile / "skills/agent-workflow", source))
     # Preflight the entire set before writing any links.

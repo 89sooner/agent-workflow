@@ -56,7 +56,7 @@ def classify(outcome, directory):
             pass
     text = "\n".join(fragments).lower()
     for kind, pattern in (
-        ("authentication", r"unauthorized|authentication[_ ]error|invalid[_ ]api[_ ]key|not logged in|please log in|login required"),
+        ("authentication", r"unauthorized|providerautherror|authentication[_ ]error|invalid[_ ]api[_ ]key|not logged in|please log in|login required"),
         ("permission", r"permission denied|permission[_ ]error|operation not permitted|access denied|forbidden"),
         ("quota", r"insufficient_quota|(?:usage|session|weekly) limit|quota exceeded|out of credits|insufficient credits|credit balance.{0,30}too low|rate[_ ]?limit|too many requests|\b429\b"),
     ):

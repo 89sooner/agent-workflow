@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
 
+from . import opencode_runner
+from .agents import PROVIDERS
 from .core import WorkflowError
 from .runner import stop_group
 
@@ -28,6 +31,8 @@ MAX_OUTPUT = 256 * 1024
 
 
 def _argv(provider, executable, directory, system_prompt=SYSTEM_PROMPT, schema=SCHEMA):
+    if provider == "opencode":
+        return opencode_runner.command(executable)
     if provider == "claude":
         return [executable, "--safe-mode", "--restricted", "-p",
                 "--system-prompt", system_prompt, "--tools", "", "--disable-slash-commands",
@@ -71,8 +76,8 @@ def ask_json(provider, prompt, timeout, *, system_prompt, schema, call=None):
     """Return the decoded reply. Count the CLI launch even when the reply is unusable."""
     if call is not None:
         call.update(calls=0, models_reported=[])
-    if provider not in ("codex", "claude"):
-        raise WorkflowError("모델 공급자는 codex 또는 claude입니다.")
+    if provider not in PROVIDERS:
+        raise WorkflowError("모델 공급자는 codex, claude 또는 opencode입니다.")
     if type(timeout) is not int or not 1 <= timeout <= 3600:
         raise WorkflowError("모델 호출 시간은 1~3600초여야 합니다.")
     executable = shutil.which(provider)
@@ -82,13 +87,17 @@ def ask_json(provider, prompt, timeout, *, system_prompt, schema, call=None):
     with tempfile.TemporaryDirectory(prefix="agent-workflow-advisor-", dir="/tmp") as temp:
         directory = Path(temp)
         argv = _argv(provider, str(Path(executable).absolute()), directory, system_prompt, schema)
+        env = None
+        if provider == "opencode":
+            env = {**os.environ, **opencode_runner.environment("advisor")}
+            prompt = opencode_runner.with_schema(system_prompt + "\n" + prompt, schema)
         response = directory / ("answer.json" if provider == "codex" else "stdout.json")
         with (directory / "stdout.json").open("wb") as out:
             try:
                 proc = subprocess.Popen(argv, cwd=directory, stdin=subprocess.PIPE,
-                                        stdout=out if provider == "claude" else subprocess.DEVNULL,
+                                        stdout=subprocess.DEVNULL if provider == "codex" else out,
                                         stderr=subprocess.DEVNULL,
-                                        start_new_session=True)
+                                        start_new_session=True, env=env)
                 if call is not None:
                     call["calls"] = 1
             except OSError as exc:
@@ -102,6 +111,8 @@ def ask_json(provider, prompt, timeout, *, system_prompt, schema, call=None):
         if proc.returncode:
             raise WorkflowError(f"{provider} 모델 호출 실패 (exit {proc.returncode}). CLI 버전, 로그인과 사용 한도를 확인하세요.")
         try:
+            if provider == "opencode":
+                return opencode_runner.result(response, limit=MAX_OUTPUT)
             result = _decode(response)
             if provider == "claude":
                 if not isinstance(result, dict) or result.get("is_error") or result.get("subtype") != "success":

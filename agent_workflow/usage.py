@@ -6,6 +6,8 @@ import math
 from pathlib import Path
 import time
 
+from . import opencode_runner
+from .agents import provider_for
 from .core import WorkflowError, now
 from .profiles import execution_config
 
@@ -14,8 +16,56 @@ def numeric(value):
     return type(value) in (int, float) and math.isfinite(value) and value >= 0
 
 
+def _opencode_usage(agent, path):
+    tokens = {}
+    cost = session = None
+    incomplete = in_step = False
+    try:
+        for event in opencode_runner.events(path):
+            sid = event.get("sessionID")
+            if isinstance(sid, str) and 0 < len(sid) <= 128 and sid.isprintable():
+                session = session or sid
+            if event["type"] == "step_start":
+                in_step = True
+            if event["type"] != "step_finish":
+                continue
+            in_step = False
+            part = event.get("part")
+            if not isinstance(part, dict):
+                incomplete = True
+                continue
+            if numeric(part.get("cost")):
+                cost = (cost or 0) + part["cost"]
+            usage = part.get("tokens")
+            if not isinstance(usage, dict):
+                incomplete = True
+                continue
+            cache = usage.get("cache")
+            cache = cache if isinstance(cache, dict) else {}
+            counts = {"input_tokens": usage.get("input"), "output_tokens": usage.get("output"),
+                      "reasoning_tokens": usage.get("reasoning", 0),
+                      "cache_read_input_tokens": cache.get("read", 0),
+                      "cache_creation_input_tokens": cache.get("write", 0)}
+            if not all(type(n) is int and n >= 0 for n in counts.values()):
+                incomplete = True
+                continue
+            # 2.x reports a total, 1.x reports only the disjoint components.
+            total = usage.get("total")
+            counts["total_tokens"] = total if type(total) is int and total >= 0 else sum(counts.values())
+            for key, n in counts.items():
+                tokens[key] = tokens.get(key, 0) + n
+    except (ValueError, OSError, RecursionError, OverflowError):
+        incomplete = True
+    if incomplete or in_step:
+        tokens = {}
+    return {"agent": agent, "tokens": tokens or None, "reported_cost_usd": cost,
+            "source": str(path), "known": bool(tokens) or cost is not None, "native_session_id": session}
+
+
 def observation(agent, directory):
     path = Path(directory) / "stdout.log"
+    if provider_for(agent) == "opencode":
+        return _opencode_usage(agent, path)
     records = []
     try:
         if agent == "claude" and path.stat().st_size <= 4_000_000:
@@ -113,6 +163,8 @@ def managed_process(store, task, command, cwd, directory, timeout, fd, input_tex
                 item.update(role=role, model=model, seconds=elapsed)
                 usage["observations"].append(item)
                 span["usage"] = {key: item[key] for key in ("tokens", "reported_cost_usd", "known")}
+                if item.get("native_session_id"):
+                    span["native_session_id"] = item["native_session_id"]
                 if item["reported_cost_usd"] is not None:
                     usage["reported_cost_usd"] = (usage["reported_cost_usd"] or 0) + item["reported_cost_usd"]
             store.save(task, "process_budget_recorded", {"seconds": elapsed, "agent": agent, "role": role})

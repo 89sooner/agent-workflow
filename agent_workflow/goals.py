@@ -252,7 +252,7 @@ def token_usage(task):
         if not all(type(t.get(k)) is int for k in ("input_tokens", "output_tokens")):
             continue
         known += 1
-        total += t["input_tokens"] + t["output_tokens"]
+        total += t.get("total_tokens", t["input_tokens"] + t["output_tokens"])
         if row.get("agent") == "claude":
             total += t.get("cache_read_input_tokens", 0) + t.get("cache_creation_input_tokens", 0)
     return total, max(0, usage.get("agent_calls", 0) - known)

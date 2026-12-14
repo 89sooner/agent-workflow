@@ -361,8 +361,36 @@ try {
   await panel().getByText(/작업 폴더 상태 확인 불가/).waitFor({state:'hidden'});
 
   await $('new-task').click();
+  await $('create-profile').selectOption('fixture-project');
+  assert.equal(await $('create-owner').inputValue(), 'claude');
+  await $('create-reviewer').selectOption('opencode');
+  await $('create-owner').selectOption('opencode');
+  assert.equal(await $('create-reviewer').inputValue(), 'opencode-session');
+  assert.ok(await $('create-reviewer').locator('[value="opencode"]').evaluate(o=>o.disabled));
+  await $('create-goal').fill('OpenCode 실행 검증');
+  await $('create-criteria').fill('기본 검사를 통과한다');
+  await $('create-id').fill('UI-OC');
+  await page.locator('#advisor-options summary').click();
+  const ocPreview = await clickPost('보낼 내용 미리보기','/api/check-advisor/preview');
+  assert.deepEqual(ocPreview.providers, ['opencode']);
+  const oc = (await clickPost('작업 등록','/api/tasks')).task;
+  assert.equal(oc.owner, 'opencode');
+  assert.equal(oc.reviewer, 'opencode-session');
+  await openManagement();
+  await clickPost('워크플로 실행','/api/queue');
+  await until(async()=>(await task('UI-OC')).task.status==='completed','OpenCode job completes');
+  const ocTask = (await task('UI-OC')).task;
+  assert.equal(ocTask.native_review_receipt.provider, 'opencode');
+  assert.equal(ocTask.verification.passed, true);
+  assert.deepEqual(ocTask.usage.observations.map(o=>o.native_session_id), ['ses_owner','ses_review']);
+  console.log('PASS OpenCode-only assignment, advisor preview, queue, checks and fresh CLI review');
+
+  await $('new-task').click();
   await $('create-profile').selectOption('project-ui-goal');
+  await $('create-owner').selectOption('opencode');
   await page.getByLabel('프로젝트 목표 연속 실행').check();
+  assert.equal(await $('create-owner').inputValue(), 'claude');
+  assert.ok(await $('create-owner').isDisabled() && await $('create-reviewer').isDisabled());
   assert.equal(await page.getByLabel('종목 (선택)').count(),0);
   assert.equal(await $('create-isolate').isDisabled(),true);
   await $('create-goal').fill('프로젝트 지침에 따른 로컬 값 검사');
@@ -454,7 +482,7 @@ try {
     await page.keyboard.press('Escape');
     await dialog.waitFor({state:'hidden'});
   }
-  assert.equal(requests.some(r=>r.path==='/api/tasks' && r.data.id!=='UI-NEW'),false);
+  assert.deepEqual(requests.filter(r=>r.path==='/api/tasks').map(r=>r.data.id), ['UI-NEW','UI-OC']);
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
   console.log('PASS release controls, responsive registration, no external assets and zero browser exceptions');
 } catch(error){

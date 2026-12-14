@@ -9,6 +9,7 @@ from pathlib import Path
 
 from . import check_advisor_models, profiles
 from .check_advisor_git import change_context
+from .agents import PROVIDERS
 from .connections import project_key
 from .core import Store, WorkflowError
 
@@ -46,15 +47,13 @@ def build_packet(config, criteria, root, base=None, *, candidate=None):
                                   for name, commands in groups.items()}}
 
 
-def recommend(home, profile, criteria, *, project=None, base=None, provider="codex",
+def recommend(home, profile, criteria, *, project=None, base=None, provider=None,
               reviewer="auto", preview=False, timeout=90, record_result=False,
               expected_input_digest=None, expected_providers=None, candidate=None, measure_calls=False):
     if candidate is not None and record_result:
         raise WorkflowError("고정 커밋 비교는 측정 보고서로 저장하세요. 작업 트리 추천 기록과 입력이 다릅니다.")
-    if provider not in ("codex", "claude") or reviewer not in ("auto", "none", "codex", "claude"):
+    if provider not in (None, *PROVIDERS) or reviewer not in ("auto", "none", *PROVIDERS):
         raise WorkflowError("지원하지 않는 추천 모델 공급자입니다.")
-    if reviewer == provider:
-        raise WorkflowError("독립 검토에는 첫 번째와 다른 공급자를 지정하세요.")
     if not 1 <= timeout <= 600:
         raise WorkflowError("--timeout은 호출당 1~600초입니다.")
     if not criteria or len(criteria) > 32 or any(not item.strip() for item in criteria) or sum(map(len, criteria)) > 8192:
@@ -65,6 +64,10 @@ def recommend(home, profile, criteria, *, project=None, base=None, provider="cod
     finally:
         store.close()
     config = record["config"]
+    if provider is None:
+        provider = "opencode" if config["owner"] == "opencode" else "codex"
+    if reviewer == provider:
+        raise WorkflowError("독립 검토에는 첫 번째와 다른 공급자를 지정하세요.")
     root = Path(project or config["project"]).expanduser()
     if project is not None and project_key(root) != project_key(config["project"]):
         raise WorkflowError("--project에는 등록된 프로젝트 또는 같은 Git 저장소의 작업 트리를 지정하세요.")
@@ -161,7 +164,7 @@ def evaluate(path, expected):
         profiles.identifier(name)
     labels = _names(expected, available)
     providers = report.get("providers")
-    if (not isinstance(providers, list) or any(p not in ("codex", "claude") for p in providers)
+    if (not isinstance(providers, list) or len(providers) > 2 or any(p not in PROVIDERS for p in providers)
             or len(providers) != len(set(providers)) or bool(providers) != bool(available)):
         raise WorkflowError("추천 결과의 공급자 목록이 올바르지 않습니다.")
     selections = []

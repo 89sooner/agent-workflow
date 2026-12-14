@@ -146,7 +146,7 @@ function Inspector({
             <dt>실행 호출</dt>
             <dd>
               {node.span?.id ||
-                (node.actor?.provider === "opencode"
+                (node.actor?.role === "native_session"
                   ? "응답 기록 없음"
                   : "아직 실행 전 배정")}
             </dd>
@@ -204,7 +204,7 @@ function Inspector({
           <p className="source-note">
             {replay
               ? "재생 시점까지의 실행 상태와 결과입니다."
-              : node.actor?.provider === "opencode"
+              : node.actor?.role === "native_session"
                 ? "OpenCode API의 세션·응답·도구 상태입니다. 응답 종료와 작업 검증 완료는 다릅니다."
                 : "컨트롤러가 기록한 실행입니다. 모델 내부 사고나 도구 호출을 추정하지 않습니다."}
           </p>
@@ -1186,8 +1186,8 @@ export default function App() {
                     첫 프로젝트 연결
                   </button>
                   <p className="muted">
-                    OpenCode는 서버의 새 세션을, Codex·Claude는 workflow에 남긴
-                    실행 기록을 관측합니다.
+                    OpenCode·Codex·Claude의 workflow 실행 기록을 연결할 수 있습니다.
+                    OpenCode 서버를 연결하면 일상 세션도 자동으로 표시합니다.
                   </p>
                 </section>
               )}
@@ -1201,7 +1201,7 @@ export default function App() {
                   <p>
                     {currentLedger?.kind === "opencode"
                       ? "OpenCode에서 같은 프로젝트로 세션을 시작하면 자동 표시됩니다. 이미 작업 중이라면 연결한 서버와 프로젝트 폴더가 같은지 확인하세요."
-                      : "Codex·Claude의 일반 대화는 자동 수집하지 않습니다. workflow로 기록한 작업이 있다면 선택한 프로젝트와 연결을 확인하세요."}
+                      : "이 원장은 workflow 작업을 표시합니다. 기록한 작업이 있다면 선택한 프로젝트와 연결을 확인하세요."}
                   </p>
                   <button onClick={() => setConnecting(true)}>
                     연결 설정 확인

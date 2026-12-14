@@ -14,7 +14,8 @@ import uuid
 from .core import (StaleTaskError, WorkflowError, atomic_write, complete, encode,
                    ensure_not_held, git, now, reference_fingerprint, references_current, snapshot)
 from .communication import AGENT_COMMUNICATION_POLICY
-from . import criterion_checks, goal_policy, local_recovery
+from . import criterion_checks, goal_policy, local_recovery, opencode_runner
+from .agents import PROVIDERS, SESSION_PROVIDERS, provider_for
 from .recovery import AgentFailure, classify, record_failure, take_recovery
 from .policy import changed_files, preflight, reservation, scope_check, window_limit
 from .usage import managed_process, remaining, reconcile_pending, ensure_call_budget
@@ -56,12 +57,14 @@ def validate_result(result, role):
 
 
 def command_for(agent, role, directory, model=None, *, schema=None, goal_mode=False):
-    if agent == "codex-session" and role != "review":
-        raise WorkflowError("codex-session은 별도 읽기 전용 검토 실행 전용입니다.")
-    provider = "codex" if agent == "codex-session" else agent
+    if agent in SESSION_PROVIDERS and role != "review":
+        raise WorkflowError(f"{agent}은 별도 읽기 전용 검토 실행 전용입니다.")
+    provider = provider_for(agent)
     executable = shutil.which(provider)
     if executable is None:
         raise WorkflowError(f"{agent} 실행 파일을 PATH에서 찾지 못했습니다.")
+    if provider == "opencode":
+        return opencode_runner.command(executable, model)
     if provider == "codex":
         command = [executable, "-a", "never", "exec", "--sandbox",
                    "read-only" if role == "review" else "workspace-write",
@@ -86,7 +89,7 @@ def command_for(agent, role, directory, model=None, *, schema=None, goal_mode=Fa
         if goal_mode:
             command.extend(["--restricted", "--no-chrome", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}'])
         return command
-    raise WorkflowError("지원 에이전트: codex, claude")
+    raise WorkflowError("지원 에이전트: " + ", ".join(PROVIDERS))
 
 
 def digest(value):
@@ -263,9 +266,15 @@ def invoke(store, task, agent, role, timeout, lock_fd, feedback=None, model=None
         prompt += ("\nAudit every numbered goal criterion. Return exactly one coverage row per criterion. "
                    "Cite specific observed evidence. Accept external observations only from actual bound evidence. "
                    "Check that modified tests still enforce the original behavior. Pass only if the original goal and all criteria are satisfied.")
+    provider = provider_for(agent)
+    tool_role = "review" if planning or inspect_partial else role
+    env = None
+    if provider == "opencode":
+        prompt = opencode_runner.with_schema(prompt, schema)
+        env = opencode_runner.environment(tool_role)
     atomic_write(directory / "prompt.txt", prompt)
     atomic_write(directory / "schema.json", encode(schema))
-    command = (command_for(agent, "review" if planning or inspect_partial else role, directory, model, schema=schema, goal_mode=True)
+    command = (command_for(agent, tool_role, directory, model, schema=schema, goal_mode=True)
                if goal_mode else command_for(agent, role, directory, model))
     task["last_run"] = {"agent": agent, "role": role, "model": model, "directory": str(directory), "at": now()}
     if inspect_partial:
@@ -286,14 +295,16 @@ def invoke(store, task, agent, role, timeout, lock_fd, feedback=None, model=None
     store.save(task, "agent_started", task["last_run"])
     print(f"{task['id']}: {agent} {role} · 로그 {directory}", file=sys.stderr, flush=True)
     outcome = managed_process(store, task, command, task["project"], directory, timeout, lock_fd, prompt,
-                              agent=agent, role=role, model=model)
+                              env_extra=env, agent=agent, role=role, model=model)
     atomic_write(directory / "process-result.json", encode(outcome))
     if outcome["timed_out"] or outcome["exit_code"] != 0:
         raise AgentFailure(classify(outcome, directory),
                            f"{agent} 실행 중단(exit={outcome['exit_code']}, timeout={outcome['timed_out']}). 로그: {directory}", directory)
     try:
-        if agent in {"codex", "codex-session"}:
+        if provider == "codex":
             answer = json.loads((directory / "answer.json").read_text())
+        elif provider == "opencode":
+            answer = opencode_runner.result(directory / "stdout.log")
         else:
             envelope = json.loads((directory / "stdout.log").read_text())
             if envelope.get("is_error") or envelope.get("subtype") not in (None, "success"):
@@ -301,7 +312,9 @@ def invoke(store, task, agent, role, timeout, lock_fd, feedback=None, model=None
             answer = envelope.get("structured_output")
             if answer is None:
                 answer = json.loads(envelope["result"])
-    except (ValueError, OSError, KeyError, TypeError) as exc:
+    except opencode_runner.RunError as exc:
+        raise AgentFailure(classify(outcome, directory), f"OpenCode 실행 오류. 로그: {directory}", directory) from exc
+    except (ValueError, OSError, KeyError, TypeError, RecursionError) as exc:
         raise AgentFailure("invalid_response", f"{agent} 결과 JSON 없음/손상. 로그: {directory}", directory) from exc
     try:
         if planning:
@@ -322,10 +335,17 @@ def invoke(store, task, agent, role, timeout, lock_fd, feedback=None, model=None
         raise AgentFailure("invalid_response", str(exc), directory) from exc
     validated = {**answer, "coverage": coverage} if goal_mode and role == "review" else answer
     atomic_write(directory / "validated-result.json", encode(validated))
-    if agent == "codex-session":
-        task["native_review_receipt"] = {"agent": agent, "provider": "codex", "role": role,
-                                        "directory": str(directory), "fingerprint": input_fingerprint,
-                                        "contract": contract, "result_digest": digest(answer), "at": now()}
+    if agent in SESSION_PROVIDERS:
+        receipt = {"agent": agent, "provider": provider, "role": role,
+                   "directory": str(directory), "fingerprint": input_fingerprint,
+                   "contract": contract, "result_digest": digest(answer), "at": now()}
+        if provider == "opencode":
+            calls = task["usage"]["observations"]
+            session_id = calls[-1].get("native_session_id")
+            if not session_id or any(c.get("native_session_id") == session_id for c in calls[:-1]):
+                raise AgentFailure("invalid_response", "새 OpenCode 검토 세션을 확인할 수 없습니다.", directory)
+            receipt["native_session_id"] = session_id
+        task["native_review_receipt"] = receipt
         store.save(task, "independent_session_returned", task["native_review_receipt"])
     return answer
 
@@ -436,13 +456,14 @@ def record_review(store, task, result, fingerprint, reviewer, refs_fingerprint=N
     if task.get("refs") and (refs_fingerprint is None or refs_fingerprint != current_refs):
         raise WorkflowError("리뷰 대상 참조 문서 지문이 없거나 변경됐습니다. show의 refs_fingerprint로 새 리뷰를 확인하세요.")
     independent_run = None
-    if reviewer == "codex-session":
+    if reviewer in SESSION_PROVIDERS:
         receipt = task.get("native_review_receipt") or {}
-        if (receipt.get("agent") != reviewer or receipt.get("role") != "review"
+        if (receipt.get("agent") != reviewer or receipt.get("provider") != provider_for(reviewer)
+                or receipt.get("role") != "review"
                 or receipt.get("fingerprint") != fingerprint or receipt.get("contract") != review_contract(task)
                 or receipt.get("result_digest") != digest(result) or not receipt.get("directory")
                 or receipt["directory"] == task.get("implementation_run_directory")):
-            raise WorkflowError("실제 별도 Codex 검토 실행과 현재 작업 계약에 연결된 결과가 필요합니다.")
+            raise WorkflowError(f"실제 별도 {provider_for(reviewer)} 검토 실행과 현재 작업 계약에 연결된 결과가 필요합니다.")
         independent_run = receipt["directory"]
     task["review"] = {**result, "verdict": result["outcome"], "fingerprint": fingerprint,
                       "refs_fingerprint": current_refs,

@@ -219,6 +219,7 @@ export function ConnectionDialog({
               }}
             >
               <option value="opencode">OpenCode · 새 세션 자동 관측</option>
+              <option value="opencode-workflow">OpenCode · workflow 기록 연결</option>
               <option value="codex">Codex · workflow 기록 연결</option>
               <option value="claude">Claude · workflow 기록 연결</option>
             </select>
@@ -227,7 +228,7 @@ export function ConnectionDialog({
                 <p className="connection-hint">
                   이미 사용 중인 OpenCode 서버에 연결합니다. 연결 후 같은
                   프로젝트의 새 세션이 자동 표시됩니다. 서버가 아직 없다면
-                  OpenCode에서 서버를 먼저 준비하세요.
+                  OpenCode에서 서버를 먼저 준비하세요. 작업을 맡기려면 관리 원장의 새 작업 등록에서 OpenCode 실행기를 선택하세요.
                 </p>
                 <label htmlFor="connection-name">
                   연결 이름 <span className="muted">선택 사항</span>
@@ -279,7 +280,7 @@ export function ConnectionDialog({
             ) : (
               <>
                 <p className="connection-hint">
-                  {tool === "codex" ? "Codex" : "Claude"}의 일반 대화는 자동
+                  {tool === "codex" ? "Codex" : tool === "claude" ? "Claude" : "OpenCode"}의 일반 대화는 자동
                   수집하지 않습니다. agent-workflow로 실행해 기록된 작업을
                   연결합니다. 프로젝트에 해당하는 알려진 기록만 찾으며, 발견 후
                   직접 선택합니다.
