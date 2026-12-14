@@ -6,6 +6,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from agent_workflow.agents import PROVIDERS, REVIEW_OPTIONS, default_reviewer
 from agent_workflow.core import Store, WorkflowError, create_task, git
 from agent_workflow.runner import execute
 from agent_workflow.cli import export_handoff
@@ -13,11 +14,12 @@ from agent_workflow.cli import export_handoff
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--owner", choices=["claude", "codex"], default="claude")
-    parser.add_argument("--reviewer", choices=["claude", "codex", "codex-session", "none"], default="codex")
+    parser.add_argument("--owner", choices=PROVIDERS, default="claude")
+    parser.add_argument("--reviewer", choices=REVIEW_OPTIONS)
     parser.add_argument("--timeout", type=int, default=180)
     parser.add_argument("--profile", action="store_true", help="프로젝트 설정으로 상태 폴더 아래 격리 worktree 사용")
     args = parser.parse_args()
+    args.reviewer = args.reviewer or default_reviewer(args.owner)
     artifacts = Path(__file__).resolve().parents[1] / "artifacts"
     artifacts.mkdir(exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix="live-", dir=artifacts))

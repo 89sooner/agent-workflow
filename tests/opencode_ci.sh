@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the existing browser acceptance against an isolated native OpenCode server.
+# Verify the real CLI runner and read-only browser observation in separate data directories.
 set -euo pipefail
 binary=${1:?Pass the absolute path to the OpenCode executable}
 version=${2:?Pass the expected OpenCode version}
@@ -29,6 +29,11 @@ if [[ $version == 1.3.17 ]]; then
   npm install --prefix "$sandbox/config/opencode" --save-exact --ignore-scripts \
     --no-audit --no-fund "@opencode-ai/plugin@$version"
 fi
+# No account, provider egress, or dependency on the observation server.
+env -i PATH="$(dirname "$binary"):$PATH" HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" \
+  XDG_DATA_HOME="$sandbox/runner-data" XDG_CACHE_HOME="$sandbox/runner-cache" XDG_STATE_HOME="$sandbox/runner-state" \
+  OPENCODE_DISABLE_MODELS_FETCH=true OPENCODE_DISABLE_AUTOUPDATE=true \
+  python3 tests/opencode_runner_integration.py
 (
   cd "$project"
   exec env -i PATH="$PATH" HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" \

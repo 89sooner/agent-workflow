@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .agents import PROVIDERS, REVIEW_OPTIONS, default_reviewer
 from .core import WorkflowError, encode, now, project_root
 
 
@@ -140,12 +141,12 @@ def validate(raw):
         raise WorkflowError("profile.project가 필요합니다.")
     cfg["project"] = str(project_root(cfg["project"]))
     cfg.setdefault("owner", "claude")
-    cfg.setdefault("reviewer", "codex")
+    cfg.setdefault("reviewer", default_reviewer(cfg["owner"]))
     if not isinstance(cfg["owner"], str):
         raise WorkflowError("profile.owner: 문자열이 필요합니다.")
     if not isinstance(cfg["reviewer"], str):
         raise WorkflowError("profile.reviewer: 문자열이 필요합니다.")
-    if cfg["owner"] not in {"claude", "codex"} or cfg["reviewer"] not in {"claude", "codex", "codex-session", "none"} or cfg["owner"] == cfg["reviewer"]:
+    if cfg["owner"] not in PROVIDERS or cfg["reviewer"] not in REVIEW_OPTIONS or cfg["owner"] == cfg["reviewer"]:
         raise WorkflowError("구현 담당과 다른 검토자를 지정하세요.")
     strings(cfg.setdefault("refs", []), "refs")
     if "goal_mode" in cfg:

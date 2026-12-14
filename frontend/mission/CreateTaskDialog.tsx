@@ -40,6 +40,13 @@ type GroupsProps = {
   onLink: (record: Receipt) => void;
 };
 
+function reviewerFor(owner: string, defaults: Profile["config"]) {
+  if (owner === defaults.owner) return defaults.reviewer;
+  if (owner === "opencode") return "opencode-session";
+  if (owner !== defaults.reviewer) return defaults.reviewer;
+  return owner === "codex" ? "codex-session" : "codex";
+}
+
 function explain(error: unknown) {
   return error instanceof Error ? error.message : "요청을 완료하지 못했습니다.";
 }
@@ -234,12 +241,14 @@ type Advice = {
 
 function Advisor({
   profile,
+  owner,
   token,
   criteria,
   isolate,
   apply,
 }: {
   profile: Profile;
+  owner: string;
   token: string;
   criteria: string[];
   isolate: boolean;
@@ -269,7 +278,11 @@ function Advisor({
     setAnswer(null);
     setMessage("");
     try {
-      const input = { profile: profile.name, criteria };
+      const input = {
+        profile: profile.name,
+        criteria,
+        ...(owner === "opencode" ? { provider: owner } : {}),
+      };
       if (mode === "preview") {
         setPreview(null);
         const report = await configure<Preview>(
@@ -460,6 +473,10 @@ function CreateForm({
   const [milestone, setMilestone] = useState("");
   const [goal, setGoal] = useState("");
   const [criteriaText, setCriteriaText] = useState("");
+  const [ownerOverride, setOwnerOverride] = useState("");
+  const [reviewerOverride, setReviewerOverride] = useState("");
+  const owner = (!persistentGoal && ownerOverride) || selected?.config.owner || "";
+  const reviewer = (!persistentGoal && reviewerOverride) || selected?.config.reviewer || "";
   const [ownerName, setOwnerName] = useState("");
   const [reviewerName, setReviewerName] = useState("");
   const [advisorOpen, setAdvisorOpen] = useState(false);
@@ -504,6 +521,8 @@ function CreateForm({
         {
           id,
           profile: selected.name,
+          ...(owner !== selected.config.owner ? { owner } : {}),
+          ...(reviewer !== selected.config.reviewer ? { reviewer } : {}),
           goal: goal.trim(),
           criteria,
           isolate: persistentGoal || isolate,
@@ -545,6 +564,8 @@ function CreateForm({
             const next = profiles.find((p) => p.name === event.target.value);
             setName(event.target.value);
             setPersistentGoal(false);
+            setOwnerOverride("");
+            setReviewerOverride("");
             setTokenLimit("");
             setMilestone("");
             setInstrument("");
@@ -565,10 +586,49 @@ function CreateForm({
         </select>
         {selected && (
           <>
-            <p className="create-muted">
-              {selected.config.project} · 구현 {selected.config.owner} / 리뷰{" "}
-              {selected.config.reviewer}
-            </p>
+            <p className="create-muted">{selected.config.project}</p>
+            <div className="create-name-pair">
+              <label>
+                구현 실행기
+                <select
+                  id="create-owner"
+                  value={owner}
+                  disabled={persistentGoal}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setOwnerOverride(next);
+                    setReviewerOverride(reviewerFor(next, selected.config));
+                  }}
+                >
+                  <option value="claude">Claude Code</option>
+                  <option value="codex">Codex</option>
+                  <option value="opencode">OpenCode</option>
+                </select>
+              </label>
+              <label>
+                독립 리뷰 실행기
+                <select
+                  id="create-reviewer"
+                  value={reviewer}
+                  disabled={persistentGoal}
+                  onChange={(e) => setReviewerOverride(e.target.value)}
+                >
+                  <option value="claude" disabled={owner === "claude"}>Claude Code</option>
+                  <option value="codex" disabled={owner === "codex"}>Codex</option>
+                  <option value="opencode" disabled={owner === "opencode"}>OpenCode</option>
+                  <option value="codex-session">Codex · 별도 세션</option>
+                  <option value="opencode-session">OpenCode · 별도 세션</option>
+                  {selected.config.reviewer === "none" && <option value="none">리뷰 없음</option>}
+                </select>
+              </label>
+            </div>
+            <small>
+              {persistentGoal
+                ? "목표 연속 실행은 프로젝트 설정에 등록한 실행기를 사용합니다."
+                : "이 작업에만 적용됩니다. 역할별 모델과 실행 한도는 프로젝트 설정을 따릅니다."}
+              {(owner === "opencode" || reviewer.startsWith("opencode")) &&
+                " OpenCode CLI는 관측 서버 연결 없이 새 세션으로 실행합니다."}
+            </small>
             {goalPath && (
               <>
                 <label className="create-check">
@@ -700,7 +760,8 @@ function CreateForm({
               <summary>AI로 검사 묶음 추천받기 (선택)</summary>
               {advisorOpen && (
                 <Advisor
-                  key={JSON.stringify([selected.digest, name, criteria])}
+                  key={JSON.stringify([selected.digest, name, criteria, owner])}
+                  owner={owner}
                   profile={selected}
                   token={token}
                   criteria={criteria}

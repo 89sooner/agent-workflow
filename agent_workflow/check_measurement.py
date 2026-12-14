@@ -15,6 +15,7 @@ import tempfile
 import time
 
 from . import check_advisor, check_advisor_git, profiles
+from .agents import PROVIDERS
 from .core import Store, WorkflowError, create_task, git, snapshot
 from .local_recovery import check_context
 from .policy import window_limit
@@ -266,7 +267,7 @@ def _classify_plan(commands, trials):
 
 def measure(home, profile, base, candidate, criteria, *, provider="codex", reviewer="claude", timeout=90, check_timeout=30):
     """Ask both providers once; execute each distinct ordered plan on fresh checkouts."""
-    if provider == reviewer or {provider, reviewer} != {"codex", "claude"}:
+    if provider == reviewer or provider not in PROVIDERS or reviewer not in PROVIDERS:
         raise WorkflowError("비교할 서로 다른 추천 공급자 둘을 지정하세요.")
     if type(check_timeout) is not int or not 1 <= check_timeout <= 86400:
         raise WorkflowError("검사 제한 시간은 1~86400초입니다.")

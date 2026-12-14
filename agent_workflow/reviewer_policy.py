@@ -12,6 +12,10 @@ RECENT_INPUTS = 10
 
 def decide(home, profile_digest, areas, provider, truncated, *, profile=None):
     """Apply the existing routing rule until a comparable cohort supports a change."""
+    if provider == "opencode":
+        # Cross-provider sharing is opt-in for an OpenCode deployment.
+        return {"reviewer": None, "basis": "opencode_only", "evidence": None,
+                "reason": "OpenCode만 사용합니다. 다른 공급자 검토는 --reviewer로 지정하세요."}
     other = {"codex": "claude", "claude": "codex"}[provider]
     areas = sorted(set(areas))
     # Truncated inputs always get an independent review. Full-input observations cannot

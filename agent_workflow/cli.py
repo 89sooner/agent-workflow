@@ -13,6 +13,7 @@ import subprocess
 import sys
 
 from . import __version__
+from .agents import PROVIDERS, REVIEWERS, REVIEW_OPTIONS, default_reviewer
 from .communication import AGENT_COMMUNICATION_POLICY
 from .core import (Store, WaitingForInput, WorkflowError, atomic_write, complete, create_task,
                    encode, new_task_id, now, snapshot)
@@ -75,7 +76,7 @@ def argv_from(text):
 
 def doctor():
     result = {"version": __version__, "python": sys.version.split()[0], "agents": {}}
-    for name in ("git", "codex", "claude"):
+    for name in ("git", *PROVIDERS):
         path = shutil.which(name)
         item = {"path": path, "available": bool(path)}
         if path:
@@ -90,7 +91,7 @@ def doctor():
 
 
 def parser():
-    p = argparse.ArgumentParser(description="Codex/Claude 공용 로컬 작업·검증·인계 도구")
+    p = argparse.ArgumentParser(description="Codex/Claude/OpenCode 공용 로컬 작업·검증·인계 도구")
     p.add_argument("--version", action="version", version=__version__)
     p.add_argument("--home", help="상태 저장 경로 (기본 ~/.local/state/agent-workflow)")
     commands = p.add_subparsers(dest="command", required=True)
@@ -133,8 +134,8 @@ def parser():
     c.add_argument("--criterion", action="append", required=True)
     c.add_argument("--project", help="등록 프로젝트 또는 연결된 Git 작업 트리")
     c.add_argument("--base", help="비교 기준 Git 커밋 또는 ref (기본 HEAD)")
-    c.add_argument("--provider", choices=["codex", "claude"], default="codex")
-    c.add_argument("--reviewer", choices=["auto", "none", "codex", "claude"], default="auto")
+    c.add_argument("--provider", choices=PROVIDERS)
+    c.add_argument("--reviewer", choices=("auto", "none", *PROVIDERS), default="auto")
     c.add_argument("--timeout", type=int, default=90, help="모델 호출당 최대 초 (1~600)")
     recording = c.add_mutually_exclusive_group()
     recording.add_argument("--preview", action="store_true", help="모델에 보낼 입력과 공급자만 출력")
@@ -162,10 +163,10 @@ def parser():
         c.add_argument("--base", required=True, help="기준 로컬 Git 리비전")
         c.add_argument("--candidate", required=True, help="측정할 변경의 로컬 Git 리비전")
         c.add_argument("--criterion", action="append", required=True)
-        c.add_argument("--reviewer", choices=["codex", "claude"], default="claude")
+        c.add_argument("--reviewer", choices=PROVIDERS, default="claude")
         c.add_argument("--timeout", type=int, default=90, help="모델 호출당 제한 시간(초)")
         if command == "measure-checks":
-            c.add_argument("--provider", choices=["codex", "claude"], default="codex")
+            c.add_argument("--provider", choices=PROVIDERS, default="codex")
             c.add_argument("--check-timeout", type=int, default=30, help="검사 명령당 제한 시간(초)")
         else:
             c.add_argument("--implementation-report", required=True, help="보고 공개 조건에서만 모델에 제공할 문구")
@@ -238,8 +239,8 @@ def parser():
     selection.add_argument("--check-group", action="append", metavar="GROUP", help="채택할 추가 검사 묶음")
     selection.add_argument("--base-checks-only", dest="check_group", action="store_const", const=[],
                            help="추가 묶음을 모두 제외하고 공통 검사만 사용")
-    c.add_argument("--owner", choices=["codex", "claude"])
-    c.add_argument("--reviewer", choices=["codex", "claude", "codex-session", "none"])
+    c.add_argument("--owner", choices=PROVIDERS)
+    c.add_argument("--reviewer", choices=REVIEW_OPTIONS)
     c.add_argument("--name", help="구현 에이전트에게 실제 할당한 이름")
     c.add_argument("--reviewer-name", help="검토 에이전트에게 실제 할당한 이름")
     c = commands.add_parser("watch", help="연결된 여러 원장을 조회만 하는 관제실; worker 시작 안 함")
@@ -260,8 +261,8 @@ def parser():
     selection.add_argument("--check-group", action="append", metavar="GROUP", help="채택할 추가 검사 묶음")
     selection.add_argument("--base-checks-only", dest="check_group", action="store_const", const=[],
                            help="추가 묶음을 모두 제외하고 공통 검사만 사용")
-    c.add_argument("--owner", choices=["codex", "claude"])
-    c.add_argument("--reviewer", choices=["codex", "claude", "codex-session", "none"])
+    c.add_argument("--owner", choices=PROVIDERS)
+    c.add_argument("--reviewer", choices=REVIEW_OPTIONS)
     c.add_argument("--scope", default="지정 목표의 로컬 구현·검증. 커밋·푸시·병합·배포 제외.")
     c = commands.add_parser("profile", help="프로젝트 실행 설정 저장·조회")
     c.add_argument("operation", choices=["save", "show", "list", "checks"])
@@ -308,7 +309,7 @@ def parser():
     c.add_argument("--file", type=Path, required=True)
     c.add_argument("--fingerprint", required=True, help="검토 시작 시 show의 observed_git.fingerprint")
     c.add_argument("--refs-fingerprint", help="참조 문서가 있을 때 검토 시작 시 show의 refs_fingerprint")
-    c.add_argument("--reviewer", choices=["codex", "claude", "codex-session"], required=True)
+    c.add_argument("--reviewer", choices=REVIEWERS, required=True)
     for name in ("check", "run"):
         c = commands.add_parser(name, help="필수 검사 실행" if name == "check" else "유한 구현→검사→리뷰→마감; 중단 후 같은 ID로 재개")
         c.add_argument("id")
@@ -319,8 +320,8 @@ def parser():
             c.add_argument("--dry-run", action="store_true", help="실행 계획만 출력")
     c = commands.add_parser("assign", help="중단/대기 작업의 담당 에이전트 변경")
     c.add_argument("id")
-    c.add_argument("--owner", choices=["codex", "claude"], required=True)
-    c.add_argument("--reviewer", choices=["codex", "claude", "codex-session", "none"], required=True)
+    c.add_argument("--owner", choices=PROVIDERS, required=True)
+    c.add_argument("--reviewer", choices=REVIEW_OPTIONS, required=True)
     commands.add_parser("result-schema", help="리뷰 결과 JSON Schema 출력")
     c = commands.add_parser("release-status", help="원장에 기록된 로컬 검증·병합·배포·상태 검사 결과 조회")
     c.add_argument("id")
@@ -624,7 +625,7 @@ def dispatch(args):
                     raise WorkflowError("자동 worktree는 --profile과 함께 사용하세요.")
                 task = create_task(store, task_id, args.project or ".", args.goal, args.criterion,
                                    args.ref, [argv_from(x) for x in args.check], args.owner or "claude",
-                                   args.reviewer or "codex", args.scope)
+                                   args.reviewer or default_reviewer(args.owner), args.scope)
             from .connections import resume_links
             return {**task, **resume_links(store.home, task_id)}
         task = store.get(args.id)
@@ -747,6 +748,9 @@ def dispatch(args):
                     raise WorkflowError("목표의 독립 검토자를 지정하세요.")
                 if args.owner == args.reviewer:
                     raise WorkflowError("실행 담당과 검토자는 달라야 합니다.")
+                for role, key in (("implement", "owner"), ("review", "reviewer")):
+                    if task[key] != getattr(args, key):
+                        task.get("model_routes", {}).pop(role, None)
                 task.update(owner=args.owner, reviewer=args.reviewer, review=None, native_review_receipt=None, status="ready")
                 store.save(task, "assigned")
             elif args.command == "check":

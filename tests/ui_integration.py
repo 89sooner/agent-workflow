@@ -128,6 +128,20 @@ def main():
             "WORKFLOW_SAAS_RELEASE": f["release_file"], "PYTHONDONTWRITEBYTECODE": "1",
         }))
 
+        opencode = Path(f["bin"]) / "opencode"
+        opencode.write_text("""#!/usr/bin/env python3
+import json, sys
+if sys.argv[1:] == ['--version']:
+    print('opencode v2.2.7')
+    sys.exit()
+assert sys.argv[1] == 'run' and '--standalone' in sys.argv
+review = 'You are the independent reviewer' in sys.stdin.read()
+answer = dict(outcome='pass' if review else 'ready', summary='UI fixture', next_action='verify', findings=[])
+for kind, part in [('step_start', {}), ('text', {'text': json.dumps(answer)}), ('step_finish', {'reason': 'stop'})]:
+    print(json.dumps({'type':kind, 'sessionID':'ses_review' if review else 'ses_owner', 'part':part}))
+""")
+        opencode.chmod(0o700)
+
         # Use a real model-shaped response while ensuring the browser cannot contact a provider.
         advisor = stack.enter_context(patch("agent_workflow.check_advisor_models.ask",
                                             return_value={"groups": ["docs"], "reason": "실습 문서 변경"}))

@@ -9,6 +9,7 @@ import re
 import time
 
 from . import check_advisor_models, profiles
+from .agents import PROVIDERS
 from .check_advisor_git import _patch_text, change_context
 from .core import Store, WorkflowError
 from .runner import RESULT_SCHEMA, validate_result
@@ -75,8 +76,8 @@ def _text(value, name):
 def measure(home, profile, base, candidate, criteria, *, reviewer, implementation_report,
             expected_defect, timeout=90, blind_first=True):
     """Score two fresh read-only reviews and a zero-call, review-only pass-through control."""
-    if reviewer not in ("claude", "codex") or type(timeout) is not int or not 1 <= timeout <= 600:
-        raise WorkflowError("리뷰 공급자는 claude 또는 codex, 호출당 시간 한도는 1~600초입니다.")
+    if reviewer not in PROVIDERS or type(timeout) is not int or not 1 <= timeout <= 600:
+        raise WorkflowError("리뷰 공급자는 claude, codex 또는 opencode, 호출당 시간 한도는 1~600초입니다.")
     if not isinstance(candidate, str) or not candidate or not isinstance(base, str) or not base:
         raise WorkflowError("리뷰에는 기준 커밋과 변경 커밋이 필요합니다.")
     _validate_label(expected_defect)

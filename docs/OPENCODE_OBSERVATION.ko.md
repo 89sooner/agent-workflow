@@ -1,5 +1,7 @@
 # OpenCode 세션 관측
 
+구현·검토를 맡기려면 [OpenCode 실행기](USER_GUIDE.ko.md#opencode-runner)를 사용한다. 아래 서버 연결은 관측 전용이다.
+
 UI 연결과 OpenCode 관측 안내. 8776에 반영된 접속 정보 변경 검증은 [운영 문서](OPERATIONS.ko.md#opencode-live-rotation)에 기록한다.
 
 OpenCode 서버와 프로젝트를 **한 번 연결하면 이후 새 세션을 자동으로 표시**한다.

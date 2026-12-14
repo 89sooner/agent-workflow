@@ -16,6 +16,7 @@ import time
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import __version__
+from .agents import PROVIDERS, REVIEWERS
 from .core import Store, WorkflowError, atomic_write, encode, new_task_id, now
 from .daemon import cancel, enqueue, list_jobs, run_daemon, stop_job, resume_job
 
@@ -226,7 +227,7 @@ def handler(home, token, *, read_only=False, observer=False):
                             raise WorkflowError("OpenCode 세션 ID가 필요합니다.")
                         data = opencode.view(source_id, task_id, query.get("run_id", [None])[0])
                         return self.response(data, attachment="opencode-observation.json" if path.endswith("/export") else None)
-                    raise WorkflowError("OpenCode는 /mission의 읽기 전용 세션 관측만 지원합니다.")
+                    raise WorkflowError("이 OpenCode 서버 연결은 관측 전용입니다. 실행 작업은 관리 원장에 등록하세요.")
                 ledger_home, ledger = selected_home(query)
                 effective_read_only = read_only or observer or ledger_home != Path(home)
                 if path == "/api/recommendations":
@@ -385,12 +386,12 @@ def handler(home, token, *, read_only=False, observer=False):
                     from .profiles import identifier, strings
                     preview = self.path.endswith("/preview")
                     fields = {"profile", "criteria"} if preview else {"profile", "criteria", "input_digest", "providers"}
-                    if set(data) != fields:
+                    if set(data) - {"provider"} != fields or ("provider" in data and data["provider"] not in PROVIDERS):
                         raise WorkflowError("추천 요청 항목을 확인하세요.")
                     profile = identifier(data["profile"])
                     criteria = strings(data["criteria"], "criteria")
                     if preview:
-                        return self.response(recommend(home, profile, criteria, preview=True))
+                        return self.response(recommend(home, profile, criteria, provider=data.get("provider"), preview=True))
                     digest = data["input_digest"]
                     providers = strings(data["providers"], "providers")
                     if not isinstance(digest, str) or len(digest) != 64:
@@ -398,8 +399,8 @@ def handler(home, token, *, read_only=False, observer=False):
                     if not advisor_lock.acquire(blocking=False):
                         return self.response({"error": "다른 검사 추천을 실행 중입니다. 완료 후 다시 시도하세요."}, 409)
                     try:
-                        result = recommend(home, profile, criteria, expected_input_digest=digest,
-                                           expected_providers=providers)
+                        result = recommend(home, profile, criteria, provider=data.get("provider"),
+                                           expected_input_digest=digest, expected_providers=providers)
                     finally:
                         advisor_lock.release()
                     return self.response(result)
@@ -474,7 +475,14 @@ def handler(home, token, *, read_only=False, observer=False):
                         task = engine.create(store, task_id, profile, goal, criteria, groups,
                                              data.get("max_reported_tokens"), recommendation_id=rec_id, **options)
                     else:
+                        # A management client may choose another runner for an ordinary
+                        # task, but cannot remove a profile's required review. Goals
+                        # continue to use only the registered profile above.
+                        if (("owner" in data and data["owner"] not in PROVIDERS)
+                                or ("reviewer" in data and data["reviewer"] not in REVIEWERS)):
+                            raise WorkflowError("지원하는 구현·검토 실행기를 선택하세요.")
                         task = create_from_profile(store, task_id, profile, goal, criteria, isolate=isolate,
+                                                   owner=data.get("owner"), reviewer=data.get("reviewer"),
                                                    check_groups=groups, recommendation_id=rec_id)
                     names = {role: name.strip() for role, name in names.items() if name.strip()}
                     if names:

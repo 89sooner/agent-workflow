@@ -11,6 +11,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 
+from .agents import default_reviewer
 from .core import Store, WorkflowError, atomic_write, create_task, new_task_id, now, project_root
 
 
@@ -337,7 +338,7 @@ def start_registered(home, goal, project=".", criteria=None, *, checks=(), owner
                                        expected_project=project, recommendation_id=recommendation_id, isolate=isolate)
         else:
             task = create_task(store, task_id, project, goal, criteria, [], list(checks), owner or "claude",
-                               reviewer or "codex", record["scope"])
+                               reviewer or default_reviewer(owner), record["scope"])
         if names:
             task["agent_names"] = names
             store.save(task, "agent_names_assigned", {"names": names})

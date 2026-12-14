@@ -78,7 +78,7 @@ def worklog(store, task, view):
     status = "done" if done else "blocked" if task["status"] == "blocked" else "partial"
     title = plain(task["goal"])
     lines = ["---", "type: worklog", f"date: {date}", "title: " + json.dumps(title, ensure_ascii=False),
-             "agent: " + ("claude-code" if task["owner"] == "claude" else "codex"), "status: " + status,
+             "agent: " + ("claude-code" if task["owner"] == "claude" else task["owner"]), "status: " + status,
              "sensitivity: private", "tags: [agent-workflow, worklog]", "---", "", "# " + title, "", "## 작업 개요",
              f"- 작업 `{task['id']}`의 기록 상태는 `{task['status']}`이다.", "", "## 배경 / 요청",
              "> " + title.replace("\n", "\n> "), "", "## 변경 사항", "| 파일 | 변경 | 요지 |", "|---|---|---|"]

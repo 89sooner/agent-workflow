@@ -10,6 +10,7 @@
 | Katakuri에 최종 목표를 맡기거나 같은 목표 재개 | [목표 등록](KATAKURI_GOAL.ko.md#web) · [근거 제출과 예산 조정](KATAKURI_GOAL.ko.md#resume) |
 | 작업 ID 없이 이어서 진행할 항목 찾기 | [작업 찾기와 자동 ID](#pickup) |
 | 오늘 작업을 닫고 다른 에이전트로 이어가기 | [등록 없는 세션](#sessions) |
+| OpenCode로 구현과 리뷰 실행 | [OpenCode 실행기](#opencode-runner) |
 | 어떤 검사를 붙일지 결정하고 작업 등록 | [프로필과 추천](#profiles) |
 | 대화형으로 진행하거나 두 에이전트에게 맡기기 | [구현·검사·리뷰](#execution) |
 | 여러 작업을 순서대로 처리하거나 중단한 실행 복구 | [큐·보류·배치](#queue) |
@@ -22,7 +23,7 @@
 
 ## 1. 설치와 첫 확인
 
-Linux 또는 WSL의 Python 3.11 이상과 Git이 필요하다. Python 코어는 표준 라이브러리를 사용한다. 일반 관리 화면과 관제실의 빌드 자산은 패키지에 들어 있다. 모델을 호출할 때는 선택한 Codex·Claude CLI와 로그인, 사용 가능량이 필요하다. GitHub 릴리스에는 해당 원격의 Git 접근과 인증된 `gh`가 필요하다. 브라우저 수용 검사에는 Node.js, Playwright, Chromium을 준비한다.
+Linux 또는 WSL의 Python 3.11 이상과 Git이 필요하다. Python 코어는 표준 라이브러리를 사용한다. 일반 관리 화면과 관제실의 빌드 자산은 패키지에 들어 있다. 모델을 호출할 때는 선택한 Codex·Claude·OpenCode CLI와 로그인, 사용 가능량이 필요하다. GitHub 릴리스에는 해당 원격의 Git 접근과 인증된 `gh`가 필요하다. 브라우저 수용 검사에는 Node.js, Playwright, Chromium을 준비한다.
 
 소스에서 설치할 때는 **agent-workflow 저장소 루트**에서 실행한다.
 
@@ -34,7 +35,7 @@ agent-workflow doctor
 agent-workflow --help
 ```
 
-설치기는 `~/.local/bin/agent-workflow`를 소스의 실행 파일에 연결한다. 이미 존재하는 `.codex`, `.claude`, `.claude-soonho`, `.claude-alex` 홈에는 공용 스킬을 연결한다. 같은 이름의 다른 대상과 충돌하면 경로를 출력하고 중단한다. 이 방식은 연결한 소스 디렉터리를 계속 사용한다. 별도 Python 환경에서는 빌드한 wheel을 설치하거나 저장소 루트에서 `python3 -m agent_workflow --help`로 CLI를 시험할 수 있다. `doctor`의 `available`은 실행 파일을 찾았다는 의미다. 계정 인증·한도·모델 응답은 실제 호출에서 확인한다.
+설치기는 `~/.local/bin/agent-workflow`를 소스의 실행 파일에 연결한다. 이미 존재하는 `.codex`, `.claude`, `.claude-soonho`, `.claude-alex`, `.config/opencode` 폴더에는 공용 스킬을 연결한다. 같은 이름의 다른 대상과 충돌하면 경로를 출력하고 중단한다. 이 방식은 연결한 소스 디렉터리를 계속 사용한다. 별도 Python 환경에서는 빌드한 wheel을 설치하거나 저장소 루트에서 `python3 -m agent_workflow --help`로 CLI를 시험할 수 있다. `doctor`의 `available`은 실행 파일을 찾았다는 의미다. 계정 인증·한도·모델 응답은 실제 호출에서 확인한다.
 
 **처음부터 끝까지 시험하기.** 아래 예시는 새 임시 상태 폴더에 Git 저장소, 로컬 bare 원격, 시범 사이트를 만든다. 모델 로그인이나 GitHub 계정이 없어도 된다. 명령은 같은 셸에서 순서대로 실행한다.
 
@@ -166,6 +167,52 @@ agent-workflow patterns --since 2026-10-01 --until 2026-10-31
 
 ## 3. 프로필·검사 선택·작업 등록
 
+<a id="opencode-runner"></a>
+
+### OpenCode로 구현과 리뷰 실행하기
+
+관리 서버 또는 CLI를 실행하는 계정에서 `opencode --version`, `opencode models`, `agent-workflow doctor`로 설치 경로와 사용할 모델을 확인한다. 큐를 쓰면 데몬에도 같은 PATH, 로그인, 공급자 설정이 필요하다. **사내 코드에는 승인된 공급자와 모델을 먼저 지정한다.** OpenCode는 여러 공급자를 지원하므로 CLI 이름만으로 모델의 실행 위치를 알 수 없다.
+
+관리 원장의 **새 작업 등록 → 프로젝트 설정 → 구현 실행기**에서 **OpenCode**를 선택한다. 독립 리뷰도 OpenCode로 맡기려면 **OpenCode · 별도 세션**을 고른다. 등록 후 **작업·실행 관리 → 워크플로 실행**을 누른다. 연속 목표는 프로필에 등록한 실행기와 목표 정책을 사용한다. 일상 세션을 보는 `opencode connect`나 관측 플러그인 설치는 실행에 필요하지 않다.
+
+다음은 Python 프로젝트에서 기존 단위 테스트를 실행하는 예다. 현재 프로젝트의 실제 검사 명령과 목표로 바꾼다. 프로필 없이 등록하면 현재 작업 폴더를 사용한다.
+
+```bash
+agent-workflow create OC-01 --project . --owner opencode --reviewer opencode-session \
+  --goal '빈 입력을 처리하고 회귀 테스트를 추가한다' \
+  --criterion '빈 입력에서 예외가 발생하지 않고 기존 테스트가 통과한다' \
+  --check 'python3 -m unittest discover -s tests'
+agent-workflow run OC-01 --dry-run
+agent-workflow run OC-01
+```
+
+- `create`와 `start`는 실행기를 지정해 작업을 등록한다. 기존 미완료 작업은 `agent-workflow assign OC-01 --owner opencode --reviewer opencode-session`으로 변경한 뒤 같은 ID로 재개한다. 유효한 검사 결과가 있으면 리뷰부터 진행할 수 있다.
+- 구현이 Claude나 Codex라면 `--reviewer opencode`를 쓸 수 있다. 구현과 리뷰에 동일한 `opencode`를 지정하면 거절한다. `opencode-session`은 구현 대화와 분리된 읽기 전용 CLI 호출이며 작업 계약, 코드 지문, 결과, 새 세션 ID를 확인한다. 같은 모델을 사용해도 대화는 분리된다.
+- 프로필 없이 `--owner opencode`만 지정하거나 새 프로필에서 `"owner": "opencode"`만 지정하면 기본 리뷰는 `opencode-session`이다. 저장한 프로필을 쓸 때 CLI에서 생략한 역할은 해당 프로필을 따른다. 집과 회사에서 같은 프로젝트를 쓸 때는 프로필을 별도 이름으로 저장하면 기존 설정을 유지할 수 있다.
+
+아래 예시의 프로젝트, 검사, `provider/model` 두 값을 환경에 맞게 지정하고 `agent-workflow profile save office --file office.json`으로 등록한다. 모델을 생략하면 OpenCode의 기본 모델을 사용한다. 구현과 검토의 대체 모델은 각각 `execution.fallback_models.implement`, `execution.fallback_models.review` 배열로 지정할 수 있다.
+
+```json
+{
+  "project": ".",
+  "owner": "opencode",
+  "reviewer": "opencode-session",
+  "checks": [["python3", "-m", "unittest", "discover", "-s", "tests"]],
+  "workspace": {"isolate": true},
+  "execution": {
+    "models": {"implement": "provider/model", "review": "provider/model"}
+  }
+}
+```
+
+**실행 환경과 기록.** OpenCode 1.3.17에서 `--pure`, 2.2.7에서 `--standalone`을 검증했다. 각 호출은 새 세션에서 `opencode run --format json`으로 실행한다. 프로젝트의 OpenCode 설정 자동 로드를 끄므로 사내 공급자 설정은 실행 계정의 전역 설정이나 명시적인 `OPENCODE_CONFIG` 파일로 제공한다. `OPENCODE_CONFIG_CONTENT`를 쓰면 유효한 JSON 객체여야 한다. 인증 정보는 프로필, 모델 이름, 작업 목표에 적지 않는다.
+
+구현에는 파일 읽기·검색·편집 권한을 주고, 계획·복구 점검·리뷰는 읽기와 검색으로 제한한다. 검사 추천은 도구 사용을 차단한 임시 디렉터리에서 실행하며, 역할별 모델 설정과 별개로 해당 계정의 OpenCode 기본 모델을 사용한다. 등록된 검사는 컨트롤러가 별도 프로세스로 실행한다. 이 권한 설정은 CLI 수준의 제한이며 실행 계정의 OS 권한은 그대로다. 로컬 OpenCode 이력과 원장의 로그에는 프롬프트와 도구 출력이 남을 수 있다.
+
+최종 답변은 지정된 JSON 형식이어야 한다. 중간 도구 출력이나 오류 이벤트는 성공 근거가 될 수 없다. `show ID`의 `usage.observations`에서 호출별 세션 ID, 보고된 토큰과 비용을 확인한다. 실패하면 해당 실행 폴더의 `stderr.log`, `stdout.log`, `schema.json`을 확인한다.
+
+### 기본 검사와 선택 묶음
+
 **프로필**은 반복 사용할 기본 검사를 담는다. **검사 묶음**은 특정 업무에 추가할 검사다. 다음 예시는 agent-workflow 저장소 루트에서 개발용 프로필을 등록한다. `aw-dev`가 다른 설정에 사용 중이라면 별도 이름을 선택한다. `save`는 같은 이름의 설정을 갱신한다.
 
 ```bash
@@ -184,7 +231,7 @@ agent-workflow profile checks aw-dev --check-group handoff
 작업에 필요한 검사를 사람이 고르기 어려울 때 `recommend-checks`가 Git 변경과 완료 조건을 비교한다. 모델은 프로필에 있는 선택 묶음의 이름과 근거를 반환한다. 기본 검사 수와 설명, 묶음 설명을 모델에 제공하고, 실행할 명령은 로컬 프로필에서 가져온다. 프로필에 `base_check_description`과 `check_group_descriptions`를 작성하면 각 검사가 어떤 동작을 다루는지 이름만으로 추측하는 일을 줄일 수 있다.
 
 1. **전송할 입력 확인.** `--preview`는 로컬에서 입력과 사용할 공급자를 출력한다. 기본 대상은 프로필 프로젝트의 HEAD 기준 변경이며, 스테이징 전후의 추적 파일 diff와 추적되지 않은 파일의 경로를 포함한다. 다른 기준 커밋은 `--base REF`, 같은 Git 저장소의 별도 worktree는 `--project PATH`로 지정한다. 알려진 비밀 경로·패턴과 프로필 금지 경로를 제외하지만 새 형식의 민감 정보나 완료 조건에 직접 적은 개인정보가 있을 수 있다. 미리보기의 `input.change`와 `change_summary`에서 패치, 제외된 경로 수, 잘림 여부를 확인한다.
-2. **추천 방식 선택.** 기본 제공자는 `codex`다. `--reviewer auto`가 반환하는 `routing_decision`에서 선택된 검토자, 판단 근거(`basis`), 표본과 추가 호출 지연시간을 확인한다. `--reviewer none`은 한 모델만 호출하고 다른 공급자를 지정하면 같은 입력을 독립적으로 검토한다. 선택 묶음이 없는 프로필은 기본 검사만 반환한다.
+2. **추천 방식 선택.** OpenCode 구현 프로필은 `opencode`, 그 외에는 `codex`를 기본으로 쓴다. `--provider opencode`의 자동 추천은 OpenCode만 호출한다. 다른 공급자에게도 같은 입력을 보내려면 검토자를 명시한다. `--reviewer auto`가 반환하는 `routing_decision`에서 선택된 검토자, 판단 근거(`basis`), 표본과 추가 호출 지연시간을 확인한다. `--reviewer none`은 한 모델만 호출하고 다른 공급자를 지정하면 같은 입력을 독립적으로 검토한다. 선택 묶음이 없는 프로필은 기본 검사만 반환한다.
 3. **등록을 위한 기록.** `--record`를 붙이면 완전한 추천 결과에 `recommendation_id`가 추가된다. `--preview`는 입력과 예상 호출을 보여준다. 첫 호출 실패는 종료 코드 2, 두 번째만 실패하면 3과 `status=review_incomplete`다. 불완전한 결과는 등록용 추천 ID를 발급하지 않는다.
 4. **작업에 연결.** 추천과 같은 원장의 등록 프로필, 같은 원본 작업 트리의 변경과 같은 완료 조건으로 연결한다. 명령은 프로필에서 확정한다. 추천 ID만 전달하면 제안한 묶음의 합집합을 채택하고, `--check-group`을 반복하면 선택한 묶음으로 바꾸며, `--base-checks-only`는 공통 검사만 채택한다. `--check`로 따로 등록한 검사는 그대로 추가된다.
 
@@ -277,7 +324,7 @@ agent-workflow start '인계 문서의 링크를 확인한다.' --project . --ch
 | 독립 검토 | `brief ID --role review`, `result-schema`로 실제 검토자에게 검토 요청. 결과를 `review-import`로 등록 | 지정한 검토자가 별도 세션에서 검토 |
 | 마감·인계 | `finish ID`로 증거 확인 후 완료 처리, `handoff ID`로 재개 자료 생성, `finalize ID`로 내보내기 | 실제 검사와 지정 리뷰 통과 후 마감. 릴리스가 설정되어 있으면 다음 단계까지 수행 |
 
-검토에 사용할 수 있는 담당은 `claude`, `codex`, `codex-session`, `none`이다. 구현과 검토는 서로 다른 담당으로 지정한다. `codex-session`은 구현 대화를 물려받지 않는 새 Codex 검토 세션이며 실제 호출 영수증을 확인한다. `none`을 선택한 작업도 실제 검사를 통과해야 완료 처리할 수 있다.
+검토에 사용할 수 있는 담당은 `claude`, `codex`, `opencode`, `codex-session`, `opencode-session`, `none`이다. 구현과 검토는 서로 다른 담당으로 지정한다. `codex-session`과 `opencode-session`은 구현 대화를 이어받지 않는 새 검토 세션이며 실제 호출 영수증을 확인한다. `none`을 선택한 작업도 실제 검사를 통과해야 완료 처리할 수 있다.
 
 수동 검토는 검토 **시작 시점**의 `show` 결과에서 `observed_git.fingerprint`와 참조 문서가 있을 때 `refs_fingerprint`를 기록한다. 실제 독립 검토자가 돌려준 JSON의 `outcome`, `summary`, `next_action`, `findings`를 확인하고 해당 지문·검토자 이름과 함께 `review-import`에 넘긴다. 검사 재실행은 예전 리뷰를 초기화한다. 유효한 검사·리뷰가 이미 있다면 `run`의 재개 경로가 이를 재사용한다. [수동 검토 명령과 JSON 예제](../skills/agent-workflow/references/commands.md)
 

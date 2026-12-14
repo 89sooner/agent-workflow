@@ -13,6 +13,8 @@ import sqlite3
 import subprocess
 import uuid
 
+from .agents import PROVIDERS, REVIEW_OPTIONS
+
 
 class WorkflowError(Exception):
     pass
@@ -315,7 +317,7 @@ def create_task(store, task_id, project, goal, criteria, refs, checks, owner, re
         resolved_refs.append(str(p))
     if not isinstance(goal, str) or not goal.strip() or not criteria or any(not isinstance(x, str) or not x.strip() for x in criteria):
         raise WorkflowError("목표와 최소 한 개의 완료 조건이 필요합니다.")
-    if owner not in {"codex", "claude"} or reviewer not in {"codex", "claude", "codex-session", "none"}:
+    if owner not in PROVIDERS or reviewer not in REVIEW_OPTIONS:
         raise WorkflowError("지원하는 구현·검토 담당을 지정하세요.")
     if metadata is not None and set(metadata) - {"profile", "project_config", "execution", "workspace", "katakuri_goal", "goal_mode"}:
         raise WorkflowError("작업 설정 메타데이터 항목이 잘못됐습니다.")

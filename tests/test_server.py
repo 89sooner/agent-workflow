@@ -156,6 +156,25 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(json.loads(job["options"])["recoveries"], 0)
         self.assertEqual(self.request("/api/queue", {"task_id": "WEB-1", "timeout": True}, headers)[0], 400)
 
+    def test_runner_selection_preserves_profile_and_review_requirement(self):
+        from contextlib import closing
+        from agent_workflow import profiles
+        with closing(Store(self.home)) as store:
+            profiles.save(store, "default", {"project": str(self.root / "project"), "checks": [["git", "diff", "--check"]]})
+        headers = {"X-Workflow-Token": "test-token"}
+        payload = {"id": "WEB-OC", "profile": "default", "goal": "test", "criteria": ["checked"],
+                   "owner": "opencode", "reviewer": "opencode-session"}
+        for invalid in ({"owner": "opencode-session"}, {"owner": []}, {"reviewer": "opencode"},
+                        {"reviewer": "none"}, {"reviewer": None}):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.request("/api/tasks", {**payload, **invalid}, headers)[0], 400)
+        code, response, _ = self.request("/api/tasks", payload, headers)
+        self.assertEqual(code, 201)
+        task = json.loads(response)["task"]
+        self.assertEqual((task["owner"], task["reviewer"]), ("opencode", "opencode-session"))
+        self.assertEqual((task["project_config"]["owner"], task["project_config"]["reviewer"]), ("claude", "codex"))
+        self.assertEqual(task["status"], "ready")
+
     def test_project_goal_routes_use_registered_contract_and_keep_domains_distinct(self):
         from contextlib import closing
         from agent_workflow.profiles import save

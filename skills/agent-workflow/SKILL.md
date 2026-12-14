@@ -1,6 +1,6 @@
 ---
 name: agent-workflow
-description: Use for managed Git work with Codex or Claude, task handoff, verification, and independent review. Detect requests such as 이어서 진행, 어디까지 했지, 목표 맡기기, 작업 현황, 검사 추천, and 세션 마감. Find the correct ledger and worktree before creating a task. Also use for local usage patterns, check selection, and evaluation of missed or unnecessary checks.
+description: Use for managed Git work with Codex, Claude or OpenCode, task handoff, verification, and independent review. Detect requests such as 이어서 진행, 어디까지 했지, 목표 맡기기, 작업 현황, 검사 추천, and 세션 마감. Find the correct ledger and worktree before creating a task. Also use for local usage patterns, check selection, and evaluation of missed or unnecessary checks.
 ---
 
 # Agent Workflow
@@ -157,10 +157,15 @@ independent review; it is never a model-reported success. Permission, quota, out
 credits, invalid responses and cancellation stop the run. Resume after addressing
 the cause, or use `assign` to select another available agent.
 
-When a same-provider independent review is explicitly selected, reviewer
-`codex-session` runs a fresh read-only Codex CLI session without the implementation
-conversation. Its completion evidence requires the actual native run receipt,
-matching code, contract and result; manual passing JSON cannot substitute for it.
+For an OpenCode-only workflow, use `--owner opencode --reviewer opencode-session`.
+Check the execution account's OpenCode provider and model before sending project data.
+The local CLI uses global or explicit settings with automatic project config disabled.
+`opencode connect` is optional and observes sessions only. For check advice use
+`--provider opencode` to keep automatic routing within OpenCode.
+
+`codex-session` and `opencode-session` run a fresh read-only CLI session without the
+implementation conversation. Require the actual run receipt, matching code, contract
+and result. A manual verdict cannot replace the receipt.
 Keep provider-diverse review when the user requires it. Do not automatically change
 reviewers or accounts in response to quota errors.
 
