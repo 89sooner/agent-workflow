@@ -5,7 +5,7 @@ from pathlib import Path
 import copy
 
 from .core import WorkflowError, create_task, git, now, snapshot
-from . import profiles
+from . import profiles, runner_defaults
 
 
 def create_from_profile(store, task_id, name, goal, criteria, refs=(), checks=(), owner=None,
@@ -16,7 +16,7 @@ def create_from_profile(store, task_id, name, goal, criteria, refs=(), checks=()
         raise WorkflowError("이미 존재하는 작업 ID: " + task_id)
     record = profiles.get(store, name)
     if expected_profile_digest is not None and record["digest"] != expected_profile_digest:
-        raise WorkflowError("목표 등록 중 프로필이 변경됐습니다. 새 설정을 확인하고 다시 등록하세요.")
+        raise WorkflowError("프로필이 변경됐습니다. 새 작업 등록을 다시 열어 실행기를 확인하세요.")
     cfg = profiles.validate(record["config"])
     original = Path(cfg["project"])
     if expected_project is not None:
@@ -49,9 +49,8 @@ def create_from_profile(store, task_id, name, goal, criteria, refs=(), checks=()
         profile["check_groups"] = plan["check_groups"]
     profiles.identifier(task_id)
     isolated = cfg["workspace"]["isolate"] if isolate is None else isolate
-    owner, reviewer = owner or cfg["owner"], reviewer or cfg["reviewer"]
-    if owner == reviewer:
-        raise WorkflowError("실행 담당과 독립 검토자는 달라야 합니다.")
+    owner, reviewer = runner_defaults.profile_roles(record, owner, reviewer)
+    execution = runner_defaults.reroute(store, cfg["execution"], cfg, owner, reviewer)
     if not goal.strip() or not criteria:
         raise WorkflowError("목표와 완료 조건이 필요합니다.")
     project = original
@@ -82,7 +81,7 @@ def create_from_profile(store, task_id, name, goal, criteria, refs=(), checks=()
         task = create_task(store, task_id, project, goal, criteria,
                            [*cfg["refs"], *refs], plan["checks"], owner, reviewer, scope,
                            metadata={**goal_metadata, "profile": profile,
-                                     "project_config": copy.deepcopy(cfg), "execution": cfg["execution"], "workspace": workspace},
+                                     "project_config": copy.deepcopy(cfg), "execution": execution, "workspace": workspace},
                            before_snapshot=None if isolated else verify)
     except BaseException:
         # This tree was created by this call and has not run setup or an agent.

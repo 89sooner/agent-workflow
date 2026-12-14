@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from . import runner_defaults
 from .agents import PROVIDERS, REVIEW_OPTIONS, default_reviewer
 from .core import WorkflowError, encode, now, project_root
 
@@ -128,7 +129,7 @@ def execution_config(raw=None):
     return raw
 
 
-def validate(raw):
+def validate(raw, *, defaults=None):
     cfg = copy.deepcopy(raw)
     keys(cfg, {"version", "project", "owner", "reviewer", "refs", "checks", "setup", "allowed_paths", "forbidden_paths",
                "execution", "workspace", "services", "blocked_windows", "exports", "notifications", "documents",
@@ -140,10 +141,10 @@ def validate(raw):
     if not isinstance(cfg.get("project"), str):
         raise WorkflowError("profile.project가 필요합니다.")
     cfg["project"] = str(project_root(cfg["project"]))
-    cfg.setdefault("owner", "claude")
-    cfg.setdefault("reviewer", default_reviewer(cfg["owner"]))
+    cfg.setdefault("owner", defaults["owner"] if defaults else "claude")
     if not isinstance(cfg["owner"], str):
         raise WorkflowError("profile.owner: 문자열이 필요합니다.")
+    cfg.setdefault("reviewer", default_reviewer(cfg["owner"]))
     if not isinstance(cfg["reviewer"], str):
         raise WorkflowError("profile.reviewer: 문자열이 필요합니다.")
     if cfg["owner"] not in PROVIDERS or cfg["reviewer"] not in REVIEW_OPTIONS or cfg["owner"] == cfg["reviewer"]:
@@ -262,15 +263,29 @@ def init(store):
     store.db.commit()
 
 
+def config_digest(cfg):
+    return hashlib.sha256(encode(cfg).encode()).hexdigest()
+
+
+def write_record(store, name, cfg, pinned):
+    record = {"name": name, "config": cfg, "updated_at": now(), "runner_overrides": pinned,
+              "digest": config_digest(cfg)}
+    store.db.execute("INSERT INTO profiles VALUES (?,?) ON CONFLICT(name) DO UPDATE SET data=excluded.data", (name, encode(record)))
+    return record
+
+
 def save(store, name, config):
     identifier(name)
-    cfg = validate(config)
     init(store)
-    record = {"name": name, "config": cfg, "updated_at": now(),
-              "digest": hashlib.sha256(encode(cfg).encode()).hexdigest()}
     with store.db:
-        store.db.execute("INSERT INTO profiles VALUES (?,?) ON CONFLICT(name) DO UPDATE SET data=excluded.data", (name, encode(record)))
-    return record
+        store.db.execute("BEGIN IMMEDIATE")
+        defaults = runner_defaults.current(store)
+        cfg = validate(config, defaults=defaults)
+        pinned = [key for key in ("owner", "reviewer") if key in config]
+        execution = cfg["execution"]
+        pinned.extend("models." + key for key in execution["models"])
+        execution["models"] = runner_defaults.models(defaults, cfg["owner"], cfg["reviewer"], execution["models"])
+        return write_record(store, name, cfg, pinned)
 
 
 def get(store, name):
@@ -284,9 +299,6 @@ def get(store, name):
 
 
 def list_profiles(store):
-    if getattr(store, "read_only", False):
-        if not store.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", ("profiles",)).fetchone():
-            return []
-    else:
-        init(store)
+    if not store.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='profiles'").fetchone():
+        return []
     return [json.loads(row[0]) for row in store.db.execute("SELECT data FROM profiles ORDER BY name")]

@@ -7,7 +7,7 @@ import re
 import time
 from pathlib import Path
 
-from . import check_advisor_models, profiles
+from . import check_advisor_models, profiles, runner_defaults
 from .check_advisor_git import change_context
 from .agents import PROVIDERS
 from .connections import project_key
@@ -49,7 +49,8 @@ def build_packet(config, criteria, root, base=None, *, candidate=None):
 
 def recommend(home, profile, criteria, *, project=None, base=None, provider=None,
               reviewer="auto", preview=False, timeout=90, record_result=False,
-              expected_input_digest=None, expected_providers=None, candidate=None, measure_calls=False):
+              expected_input_digest=None, expected_providers=None, candidate=None, measure_calls=False,
+              expected_profile_digest=None):
     if candidate is not None and record_result:
         raise WorkflowError("고정 커밋 비교는 측정 보고서로 저장하세요. 작업 트리 추천 기록과 입력이 다릅니다.")
     if provider not in (None, *PROVIDERS) or reviewer not in ("auto", "none", *PROVIDERS):
@@ -60,9 +61,13 @@ def recommend(home, profile, criteria, *, project=None, base=None, provider=None
         raise WorkflowError("완료 조건을 1~32개, 합계 8192자 이내로 입력하세요.")
     store = Store(home, read_only=True)
     try:
+        store.db.execute("BEGIN")
         record = profiles.get(store, profile)
+        defaults = runner_defaults.current(store)
     finally:
         store.close()
+    if expected_profile_digest is not None and expected_profile_digest != record["digest"]:
+        raise WorkflowError("프로필이 변경됐습니다. 새 작업 등록을 다시 열어 실행기를 확인하세요.")
     config = record["config"]
     if provider is None:
         provider = "opencode" if config["owner"] == "opencode" else "codex"
@@ -85,6 +90,12 @@ def recommend(home, profile, criteria, *, project=None, base=None, provider=None
         decision = {"reviewer": None, "basis": "no_groups", "reason": "선택 가능한 검사 묶음이 없습니다.", "evidence": None}
     second = decision["reviewer"]
     providers = [p for p in (provider, second) if p and groups]
+    oc_model = None
+    if "opencode" in providers:
+        if defaults["owner"] == "opencode":
+            oc_model = defaults["model"]
+        if config["owner"] == "opencode":
+            oc_model = config.get("execution", {}).get("models", {}).get("implement", oc_model)
     report = {
         "kind": REPORT_KIND, "version": 1, "profile": profile, "profile_digest": record["digest"],
         "input_digest": hashlib.sha256(json.dumps(packet, sort_keys=True).encode()).hexdigest(),
@@ -92,6 +103,8 @@ def recommend(home, profile, criteria, *, project=None, base=None, provider=None
         "change_summary": {k: change[k] for k in ("base", "truncated", "omitted_sensitive", "omitted_diff_files")},
         "path_count": len(change["paths"]), "area_count": len(areas),
     }
+    if oc_model:
+        report["opencode_model"] = oc_model
     if expected_input_digest is not None or expected_providers is not None:
         if (expected_input_digest != report["input_digest"] or expected_providers != providers):
             raise WorkflowError("추천 입력 또는 공급자가 바뀌었습니다. 새 미리보기를 확인하세요.")
@@ -108,7 +121,10 @@ def recommend(home, profile, criteria, *, project=None, base=None, provider=None
         call = {"calls": 0, "models_reported": []}
         started = time.monotonic()
         try:
-            answers[role] = _ask(name, packet, timeout, **({"call": call} if measure_calls else {}))
+            options = {"call": call} if measure_calls else {}
+            if name == "opencode" and oc_model:
+                options["model"] = oc_model
+            answers[role] = _ask(name, packet, timeout, **options)
         except WorkflowError as exc:
             if role == "primary" and not measure_calls:
                 raise

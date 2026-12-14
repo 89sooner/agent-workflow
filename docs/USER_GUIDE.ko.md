@@ -10,6 +10,7 @@
 | Katakuri에 최종 목표를 맡기거나 같은 목표 재개 | [목표 등록](KATAKURI_GOAL.ko.md#web) · [근거 제출과 예산 조정](KATAKURI_GOAL.ko.md#resume) |
 | 작업 ID 없이 이어서 진행할 항목 찾기 | [작업 찾기와 자동 ID](#pickup) |
 | 오늘 작업을 닫고 다른 에이전트로 이어가기 | [등록 없는 세션](#sessions) |
+| 회사 전체 프로젝트의 기본 실행기 지정 | [전역 기본 실행기와 프로젝트별 예외](#runner-defaults) |
 | OpenCode로 구현과 리뷰 실행 | [OpenCode 실행기](#opencode-runner) |
 | 어떤 검사를 붙일지 결정하고 작업 등록 | [프로필과 추천](#profiles) |
 | 대화형으로 진행하거나 두 에이전트에게 맡기기 | [구현·검사·리뷰](#execution) |
@@ -167,6 +168,46 @@ agent-workflow patterns --since 2026-10-01 --until 2026-10-31
 
 ## 3. 프로필·검사 선택·작업 등록
 
+<a id="runner-defaults"></a>
+
+### 전역 기본 실행기와 프로젝트별 예외
+
+회사에서 사용하는 **관리 원장**에 한 번 저장한다. 적용 범위는 `--home`, `AGENT_WORKFLOW_HOME`, `~/.local/state/agent-workflow` 순으로 정한다. 집과 회사에서 서로 다른 원장을 사용하면 설정도 분리된다. 연결한 다른 원장에 `start`로 등록하면 실제로 작업을 받는 원장의 설정을 사용한다.
+
+업데이트한 코드를 사용하도록 [기존 관리 서버를 재시작](OPERATIONS.ko.md#rollout)한 뒤, 같은 계정에서 사내 공급자와 기본 모델을 확인한다. 이후 실행기 설정 변경은 재시작 없이 다음 작업부터 반영된다.
+
+```bash
+opencode --version
+opencode models
+agent-workflow doctor
+agent-workflow runner show
+agent-workflow runner set opencode
+agent-workflow runner show
+```
+
+사내 모델을 고정하려면 위의 `set` 명령에 `--model provider/model`을 추가한다. `provider/model`은 `opencode models`에서 확인한 승인된 ID로 바꾼다. 모델 옵션을 생략하면 저장했던 전역 모델 지정을 해제하고 실행 계정의 CLI 기본 모델을 사용한다. 인증 정보는 실행 계정의 OpenCode 전역 설정이나 `OPENCODE_CONFIG`로 제공한다.
+
+**구버전에서 업데이트한 경우** `runner show`의 `legacy_candidates`에 이전 버전이 저장한 Claude 구현·Codex 리뷰 조합 중 별도 모델과 대체 모델이 없는 프로필 이름이 표시된다. 이전 버전에는 이 조합을 직접 선택했는지 기록이 없다. 일반 `set`은 구버전 프로필을 보존한다. 표시된 후보를 모두 전역 설정에 연결하려면 다음 명령을 사용한다. 사내 모델을 고정하려면 같은 명령에 `--model`을 함께 지정한다.
+
+```bash
+agent-workflow runner set opencode --adopt-legacy-defaults
+```
+
+기존 조합을 유지할 후보가 있으면 같은 명령에 `--keep-profile 이름`을 추가한다. 여러 번 지정할 수 있다. 제외한 프로필은 다음 일괄 전환 시에도 후보에 표시된다.
+
+관리 화면에서는 **새 작업 등록 → 전역 기본 실행기 → OpenCode → 기본값 저장** 순서로 적용한다. 구버전 프로필 전환을 선택한 경우 기존 설정을 유지할 프로필의 체크를 해제한다. CLI 출력의 `updated_profiles`에는 변경된 프로필 이름이 담긴다.
+
+**적용 순서**
+
+1. 일반 작업에 직접 지정한 `--owner`와 `--reviewer` 또는 등록 창에서 선택한 값이 가장 우선한다.
+2. 프로젝트 프로필에 명시한 `owner`, `reviewer`, `execution.models.implement`, `execution.models.review`는 각각 유지한다. 예를 들어 `"owner": "claude", "reviewer": "codex"`를 지정한 프로젝트는 전역 OpenCode 설정의 영향을 받지 않는다. 실행기만 바꿀 때 이전 공급자 전용 모델과 대체 모델은 새 공급자에게 전달하지 않는다.
+3. 생략한 구현 실행기는 전역값을 따른다. 검토자를 생략하면 구현 실행기에 따라 OpenCode는 `opencode-session`, Codex는 `codex-session`, Claude는 `codex`로 검토한다. 전역 모델은 같은 실행기를 쓰는 역할에만 적용한다. 지정한 검토자가 구현 실행기와 충돌하면 변경 전체를 취소하고 해당 프로필 이름을 알려 준다.
+4. `agent-workflow runner reset`은 전역값을 내장 조합인 Claude 구현·Codex 리뷰로 되돌린다. 이미 등록한 작업과 큐에는 등록 시점의 설정이 유지된다.
+
+`profile show NAME`의 `config`는 실제 적용값이고 `runner_overrides`는 프로필에서 명시한 항목이다. 프로필을 새로 저장할 때 계속 전역값을 따를 항목은 원본 JSON에서 생략한다. `config`를 그대로 다시 저장하면 표시된 값이 프로젝트에 고정된다.
+
+`create --profile NAME`, 연결한 프로필의 `start`, 관리 화면, 연속 목표는 같은 프로필 설정을 사용한다. 전역 설정이 있을 때 `create --project 경로`도 같은 원장에서 `connect --profile`로 연결한 프로젝트의 실행기와 모델을 우선한다. 이때 검사와 준비 명령까지 적용하려면 `--profile NAME`을 사용한다. 프로필이 없어도 `create`는 전역 설정을 적용한다. 작업 등록 후 `agent-workflow run 작업ID --dry-run`으로 모델 호출 전에 역할과 실행 계획을 확인할 수 있다.
+
 <a id="opencode-runner"></a>
 
 ### OpenCode로 구현과 리뷰 실행하기
@@ -188,7 +229,7 @@ agent-workflow run OC-01
 
 - `create`와 `start`는 실행기를 지정해 작업을 등록한다. 기존 미완료 작업은 `agent-workflow assign OC-01 --owner opencode --reviewer opencode-session`으로 변경한 뒤 같은 ID로 재개한다. 유효한 검사 결과가 있으면 리뷰부터 진행할 수 있다.
 - 구현이 Claude나 Codex라면 `--reviewer opencode`를 쓸 수 있다. 구현과 리뷰에 동일한 `opencode`를 지정하면 거절한다. `opencode-session`은 구현 대화와 분리된 읽기 전용 CLI 호출이며 작업 계약, 코드 지문, 결과, 새 세션 ID를 확인한다. 같은 모델을 사용해도 대화는 분리된다.
-- 프로필 없이 `--owner opencode`만 지정하거나 새 프로필에서 `"owner": "opencode"`만 지정하면 기본 리뷰는 `opencode-session`이다. 저장한 프로필을 쓸 때 CLI에서 생략한 역할은 해당 프로필을 따른다. 집과 회사에서 같은 프로젝트를 쓸 때는 프로필을 별도 이름으로 저장하면 기존 설정을 유지할 수 있다.
+- 별도 검토자를 지정하지 않은 프로젝트는 `--owner opencode`만 지정해도 기본 리뷰가 `opencode-session`이다. [전역 기본 실행기](#runner-defaults)를 사용하면 매번 지정할 필요가 없다.
 
 아래 예시의 프로젝트, 검사, `provider/model` 두 값을 환경에 맞게 지정하고 `agent-workflow profile save office --file office.json`으로 등록한다. 모델을 생략하면 OpenCode의 기본 모델을 사용한다. 구현과 검토의 대체 모델은 각각 `execution.fallback_models.implement`, `execution.fallback_models.review` 배열로 지정할 수 있다.
 
@@ -207,7 +248,7 @@ agent-workflow run OC-01
 
 **실행 환경과 기록.** OpenCode 1.3.17에서 `--pure`, 2.2.7에서 `--standalone`을 검증했다. 각 호출은 새 세션에서 `opencode run --format json`으로 실행한다. 프로젝트의 OpenCode 설정 자동 로드를 끄므로 사내 공급자 설정은 실행 계정의 전역 설정이나 명시적인 `OPENCODE_CONFIG` 파일로 제공한다. `OPENCODE_CONFIG_CONTENT`를 쓰면 유효한 JSON 객체여야 한다. 인증 정보는 프로필, 모델 이름, 작업 목표에 적지 않는다.
 
-구현에는 파일 읽기·검색·편집 권한을 주고, 계획·복구 점검·리뷰는 읽기와 검색으로 제한한다. 검사 추천은 도구 사용을 차단한 임시 디렉터리에서 실행하며, 역할별 모델 설정과 별개로 해당 계정의 OpenCode 기본 모델을 사용한다. 등록된 검사는 컨트롤러가 별도 프로세스로 실행한다. 이 권한 설정은 CLI 수준의 제한이며 실행 계정의 OS 권한은 그대로다. 로컬 OpenCode 이력과 원장의 로그에는 프롬프트와 도구 출력이 남을 수 있다.
+구현에는 파일 읽기·검색·편집 권한을 주고, 계획·복구 점검·리뷰는 읽기와 검색으로 제한한다. OpenCode 검사 추천은 도구 사용을 차단한 임시 디렉터리에서 실행한다. 모델은 프로젝트의 OpenCode 구현 모델, 원장의 OpenCode 기본 모델, 실행 계정의 CLI 기본 모델 순으로 선택한다. 등록된 검사는 컨트롤러가 별도 프로세스로 실행한다. 이 권한 설정은 CLI 수준의 제한이며 실행 계정의 OS 권한은 그대로다. 로컬 OpenCode 이력과 원장의 로그에는 프롬프트와 도구 출력이 남을 수 있다.
 
 최종 답변은 지정된 JSON 형식이어야 한다. 중간 도구 출력이나 오류 이벤트는 성공 근거가 될 수 없다. `show ID`의 `usage.observations`에서 호출별 세션 ID, 보고된 토큰과 비용을 확인한다. 실패하면 해당 실행 폴더의 `stderr.log`, `stdout.log`, `schema.json`을 확인한다.
 
@@ -488,6 +529,7 @@ Git이 무시하는 파일도 등록된 경로의 내용과 존재 여부가 지
 | 목적 | 명령과 용도 |
 |---|---|
 | 설치·시범 | `doctor` 실행 파일·버전 확인, `demo-setup` 로컬 시범 원격과 작업 준비 |
+| 기본 실행기 | `runner show`, `runner set opencode [--model provider/model] [--adopt-legacy-defaults] [--keep-profile NAME]`, `runner reset` |
 | 경량 세션 | `close-session` 마감, `pickup` 인계·검증 결과 조회, `resume-time start/start-close/finish/abandon/report` 재개·마감 시간 측정, `patterns` 입력 이력 집계 |
 | 작업·연결 | `create` 지정 또는 자동 ID 등록, `connect` 프로젝트·원장·프로필 연결, `start` 자동 ID 등록, `list` 작업 목록, `show` 작업과 현재 증거 조회 |
 | 검사 계획 | `profile save/show/list/checks` 설정 저장·조회·검사 미리보기, `recommend-checks` 변경 기반 검사 묶음 추천, `recommendation show/feedback/report` 추천·작업 연결 및 실측 집계, `evaluate-checks` 저장된 추천 품질 확인, `check-add` 열린 작업에 검사 추가 |

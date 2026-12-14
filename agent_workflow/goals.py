@@ -126,14 +126,17 @@ def read_coverage(answer, task):
     return linked_rows
 
 
-def create(store, ident, profile, objective, criteria, groups=None, token_limit=None, *, recommendation_id=None):
+def create(store, ident, profile, objective, criteria, groups=None, token_limit=None, *, recommendation_id=None,
+           expected_profile_digest=None):
     return _create(store, ident, profile, objective, criteria, groups, token_limit,
-                   recommendation_id=recommendation_id, task_kind="project")
+                   recommendation_id=recommendation_id, task_kind="project", expected_profile_digest=expected_profile_digest)
 
 
 def _create(store, ident, profile, objective, criteria, groups, token_limit, *, task_kind,
-            instrument=None, milestone=None, recommendation_id=None):
+            instrument=None, milestone=None, recommendation_id=None, expected_profile_digest=None):
     record = profiles.get(store, profile)
+    if expected_profile_digest is not None and record["digest"] != expected_profile_digest:
+        raise WorkflowError("프로필이 변경됐습니다. 새 작업 등록을 다시 열어 실행기를 확인하세요.")
     cfg = record["config"]
     root = Path(cfg["project"])
     if task_kind == "project" and not cfg.get("goal_mode"):

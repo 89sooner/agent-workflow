@@ -5,6 +5,10 @@
 
 [문서 찾기](../docs/README.md) · [프로필 등록과 검사 선택](../docs/USER_GUIDE.ko.md#profiles)
 
+여러 프로젝트에서 OpenCode를 사용하려면 관리 원장에 `agent-workflow runner set opencode`를 한 번 실행한다.
+프로필 JSON에서 `owner`와 `reviewer`를 생략하면 전역 기본 실행기와 해당 검토 방식을 따른다.
+특정 프로젝트에서만 다르게 실행할 때 해당 역할이나 모델을 명시한다. [기존 프로필 일괄 전환](../docs/USER_GUIDE.ko.md#runner-defaults)
+
 <a id="project-goals"></a>
 
 ## 프로젝트 목표 모드
