@@ -11,5 +11,5 @@ def provider_for(agent):
 
 
 def default_reviewer(owner):
-    # An OpenCode-only setup must not send the project to another CLI by default.
-    return "opencode-session" if owner == "opencode" else "codex"
+    # Use a fresh session with the same provider when the CLI supports it.
+    return {"opencode": "opencode-session", "codex": "codex-session"}.get(owner, "codex")

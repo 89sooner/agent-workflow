@@ -12,10 +12,10 @@ import signal
 import subprocess
 import sys
 
-from . import __version__
-from .agents import PROVIDERS, REVIEWERS, REVIEW_OPTIONS, default_reviewer
+from . import __version__, runner_defaults
+from .agents import PROVIDERS, REVIEWERS, REVIEW_OPTIONS
 from .communication import AGENT_COMMUNICATION_POLICY
-from .core import (Store, WaitingForInput, WorkflowError, atomic_write, complete, create_task,
+from .core import (Store, WaitingForInput, WorkflowError, atomic_write, complete,
                    encode, new_task_id, now, snapshot)
 from .runner import RESULT_SCHEMA, brief, execute, record_review, run_checks
 from .task_observation import freshness, observe
@@ -96,6 +96,17 @@ def parser():
     p.add_argument("--home", help="상태 저장 경로 (기본 ~/.local/state/agent-workflow)")
     commands = p.add_subparsers(dest="command", required=True)
     commands.add_parser("doctor", help="설치된 도구 확인; 모델 호출 없음")
+    c = commands.add_parser("runner", help="현재 원장 전체의 새 작업에 적용할 기본 실행기")
+    runners = c.add_subparsers(dest="operation", required=True)
+    runners.add_parser("show", help="기본 실행기와 구버전 프로필 전환 후보 조회")
+    r = runners.add_parser("set", help="기본 실행기 지정. 프로젝트에서 지정한 값이 우선합니다.")
+    r.add_argument("owner", choices=PROVIDERS)
+    r.add_argument("--model", help="이 실행기의 기본 모델 (OpenCode는 provider/model)")
+    r.add_argument("--adopt-legacy-defaults", action="store_true",
+                   help="runner show의 legacy_candidates를 모두 기본 실행기 설정에 연결")
+    r.add_argument("--keep-profile", action="append", default=[], metavar="NAME",
+                   help="구버전 일괄 전환에서 제외할 프로필 이름 (여러 번 지정 가능)")
+    runners.add_parser("reset", help="내장 기본값 복원 (Claude 구현, Codex 리뷰)")
     commands.add_parser("list", help="등록된 작업 목록")
     c = commands.add_parser("patterns", help="Claude·Codex 입력 이력의 반복 업무와 세션별 동시 사용 집계")
     c.add_argument("--source", action="append", type=Path, help="history.jsonl 경로. 여러 번 지정할 수 있습니다.")
@@ -389,6 +400,8 @@ def parser():
 
 def dispatch(args):
     from . import goal_policy
+    if args.command == "runner" and args.operation == "show":
+        return runner_defaults.show(args.home)
     if args.command in ("goal", "katakuri-goal"):
         if args.command == "katakuri-goal":
             from . import katakuri_goal as engine
@@ -559,6 +572,11 @@ def dispatch(args):
             return []
     store = Store(args.home, read_only=lookup)
     try:
+        if args.command == "runner":
+            if args.operation == "reset":
+                return runner_defaults.update(store)
+            return runner_defaults.update(store, args.owner, model=args.model,
+                                          adopt_legacy=args.adopt_legacy_defaults, keep_profiles=args.keep_profile)
         if args.command == "batch":
             from . import scheduling
             if args.operation == "list":
@@ -623,9 +641,10 @@ def dispatch(args):
             else:
                 if args.isolate:
                     raise WorkflowError("자동 worktree는 --profile과 함께 사용하세요.")
-                task = create_task(store, task_id, args.project or ".", args.goal, args.criterion,
-                                   args.ref, [argv_from(x) for x in args.check], args.owner or "claude",
-                                   args.reviewer or default_reviewer(args.owner), args.scope)
+                task = runner_defaults.create_unprofiled(
+                    store, task_id, args.project or ".", args.goal, args.criterion,
+                    args.ref, [argv_from(x) for x in args.check], args.owner, args.reviewer, args.scope,
+                    use_connection=True)
             from .connections import resume_links
             return {**task, **resume_links(store.home, task_id)}
         task = store.get(args.id)
@@ -751,6 +770,8 @@ def dispatch(args):
                 for role, key in (("implement", "owner"), ("review", "reviewer")):
                     if task[key] != getattr(args, key):
                         task.get("model_routes", {}).pop(role, None)
+                task["execution"] = runner_defaults.reroute(store, task.get("execution", {}), task,
+                                                            args.owner, args.reviewer)
                 task.update(owner=args.owner, reviewer=args.reviewer, review=None, native_review_receipt=None, status="ready")
                 store.save(task, "assigned")
             elif args.command == "check":

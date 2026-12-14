@@ -36,11 +36,18 @@ def main():
                                  "docs": [[sys.executable, "-c", "print('docs check')"]]},
             })
             profiles.save(store, "project-ui-goal", {
+                "owner": "claude", "reviewer": "codex",
                 "project": str(project), "allowed_paths": ["app.py"],
                 "checks": [[sys.executable, "-c", "import app; assert app.VALUE == 1"]],
                 "goal_mode": {"version": 1, "scope": "Local UI fixture", "instructions": ["app.py"],
                               "input_extensions": []},
             })
+            # Two profiles from versions that expanded omitted runner fields on save.
+            for name in ("legacy-auto", "legacy-keep"):
+                old = profiles.save(store, name, {"project": str(project)})
+                old.pop("runner_overrides")
+                with store.db:
+                    store.db.execute("UPDATE profiles SET data=? WHERE name=?", (json.dumps(old), name))
             from agent_workflow import katakuri_goal as kg
             kb = root / "katakuri-band-fixture"
             kb.mkdir()

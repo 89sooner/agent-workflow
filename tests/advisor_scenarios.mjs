@@ -22,13 +22,13 @@ export async function exerciseAdvisor(page) {
     const text = data.criteria[0];
     const base = { profile:data.profile, input_digest:digest, providers:['codex','claude'], available_groups:['ui','docs'] };
     if (path.endsWith('/preview')) {
-      assert.deepEqual(Object.keys(data).sort(), ['criteria','profile']);
+      assert.deepEqual(Object.keys(data).sort(), ['criteria','profile','profile_digest']);
       const input = { criteria:data.criteria, change:{ diff:tag, paths:['web/sample'] } };
       return route.fulfill({ json:{ ...base, status:'preview', input,
         providers:text === '기본 검사만' ? [] : base.providers,
         available_groups:text === '기본 검사만' ? [] : base.available_groups } });
     }
-    assert.deepEqual(Object.keys(data).sort(), ['criteria','input_digest','profile','providers']);
+    assert.deepEqual(Object.keys(data).sort(), ['criteria','input_digest','profile','profile_digest','providers']);
     assert.equal(data.input_digest, digest);
     assert.deepEqual(data.providers, base.providers);
     if (text === '닫기 전 요청') {

@@ -50,6 +50,7 @@ class ConnectedObserverTests(unittest.TestCase):
         before = {s.home: (s.db.execute('SELECT count(*) FROM events').fetchone()[0],
                           list(s.db.execute('SELECT name FROM sqlite_master ORDER BY name'))) for s in (self.store, second)}
         server = self.serve(home, read_only=True)
+        self.assertEqual(self.request(server, '/api/runner', {'owner': 'opencode'})[0], 403)
         code, connections = self.request(server, '/api/connections')
         self.assertEqual(code, 200)
         self.assertEqual(len(connections['ledgers']), 3)
@@ -74,6 +75,7 @@ class ConnectedObserverTests(unittest.TestCase):
         home = self.root / 'empty-observer'
         with patch('agent_workflow.connections.discover', return_value={'ledgers': [], 'warnings': []}):
             server = self.serve(home, read_only=True, observer=True)
+            self.assertEqual(self.request(server, '/api/runner', {'owner': 'opencode'})[0], 403)
             code, result = self.request(server, '/api/state')
             self.assertEqual((code, result['tasks'], result['read_only']), (200, [], True))
             self.assertEqual(self.request(server, '/api/project-observability')[1]['actors'], [])

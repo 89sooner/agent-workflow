@@ -156,6 +156,43 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(json.loads(job["options"])["recoveries"], 0)
         self.assertEqual(self.request("/api/queue", {"task_id": "WEB-1", "timeout": True}, headers)[0], 400)
 
+    def test_global_runner_admin_only_and_registration_cannot_use_stale_defaults(self):
+        from contextlib import closing
+        from agent_workflow import profiles
+        with closing(Store(self.home)) as store:
+            old = profiles.save(store, "app", {"project": str(self.root / "project"),
+                                "workspace": {"isolate": False}, "checks": [["git", "diff", "--check"]]})
+        path = "/api/runner"
+        headers = {"X-Workflow-Token": "test-token"}
+        data = {"owner": "opencode", "model": "org/office"}
+        self.assertEqual(self.request(path, data)[0], 403)
+        self.assertEqual(self.request(path + "?ledger=foreign", data, headers)[0], 403)
+        for bad in ({"reset": 1}, {"owner": "none"}, {"owner": "opencode-session"}, {"owner": []},
+                    {**data, "reviewer": "none"}, {**data, "model": "invalid"}, {**data, "legacy_profiles": True}):
+            self.assertEqual(self.request(path, bad, headers)[0], 400)
+        state = json.loads(self.request("/api/state")[1])
+        self.assertFalse(state["runner_defaults"]["configured"])
+        code, body, _ = self.request(path, data, headers)
+        self.assertEqual(code, 200)
+        changed = json.loads(body)
+        self.assertEqual(changed["updated_profiles"], ["app"])
+        self.assertEqual(changed["runner_defaults"]["reviewer"], "opencode-session")
+        payload = {"profile": "app", "criteria": ["check"], "profile_digest": old["digest"]}
+        self.assertEqual(self.request("/api/check-advisor/preview", payload, headers)[0], 400)
+        payload["goal"] = "work"
+        for route in ("/api/tasks", "/api/goals", "/api/katakuri-goals"):
+            code, body, _ = self.request(route, payload, headers)
+            self.assertEqual(code, 400)
+            self.assertIn("프로필이 변경", json.loads(body)["error"])
+        payload["profile_digest"] = changed["profiles"][0]["digest"]
+        code, body, _ = self.request("/api/tasks", payload, headers)
+        self.assertEqual(code, 201)
+        task = json.loads(body)["task"]
+        self.assertEqual((task["owner"], task["reviewer"]), ("opencode", "opencode-session"))
+        self.assertEqual(task["execution"]["models"]["review"], "org/office")
+        self.assertEqual(self.request(path, {"reset": True}, headers)[0], 200)
+        self.assertEqual(json.loads(self.request("/api/state")[1])["profiles"][0]["digest"], old["digest"])
+
     def test_runner_selection_preserves_profile_and_review_requirement(self):
         from contextlib import closing
         from agent_workflow import profiles

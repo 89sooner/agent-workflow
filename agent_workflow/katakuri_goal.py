@@ -23,9 +23,10 @@ def supported(config):
 
 
 def create(store, ident, profile, objective, criteria, groups=None, token_limit=None, *,
-           instrument=None, milestone=None, recommendation_id=None):
+           instrument=None, milestone=None, recommendation_id=None, expected_profile_digest=None):
     return goals._create(store, ident, profile, objective, criteria, groups, token_limit, task_kind="katakuri",
-                         instrument=instrument, milestone=milestone, recommendation_id=recommendation_id)
+                         instrument=instrument, milestone=milestone, recommendation_id=recommendation_id,
+                         expected_profile_digest=expected_profile_digest)
 
 
 def contract(task):

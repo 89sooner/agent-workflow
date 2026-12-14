@@ -19,7 +19,8 @@ Claude Code·Codex·OpenCode로 진행하는 Git 작업을 로컬 원장에 기�
 
 | 하려는 일 | 바로 시작하기 |
 |---|---|
-| OpenCode만으로 구현과 독립 리뷰 실행하기 | **새 작업 등록 → 구현 실행기 → OpenCode**를 선택하고 **OpenCode · 별도 세션**으로 리뷰합니다. CLI에서는 `--owner opencode --reviewer opencode-session`을 지정합니다. [설정과 실행 예시](docs/USER_GUIDE.ko.md#opencode-runner) |
+| 회사에서 OpenCode를 기본 실행기로 사용하기 | `agent-workflow runner set opencode` 또는 **새 작업 등록 → 전역 기본 실행기**에서 한 번 설정합니다. 같은 원장의 새 작업이 OpenCode 구현과 별도 세션 리뷰를 사용합니다. 프로젝트에서 지정한 값이 우선합니다. [기존 프로필 일괄 전환과 모델 선택](docs/USER_GUIDE.ko.md#runner-defaults) |
+| 이번 작업만 OpenCode로 실행하기 | **새 작업 등록 → 구현 실행기 → OpenCode**에서 선택하거나 CLI에 `--owner opencode --reviewer opencode-session`을 지정합니다. [실행 예시](docs/USER_GUIDE.ko.md#opencode-runner) |
 | 내 프로젝트의 목표를 맡기기 | 지침·수정 범위·검사·리뷰어를 프로필에 지정하고 `goal create`로 등록합니다. [프로젝트 목표 사용법](profiles/README.md#project-goals) |
 | Katakuri 목표를 맡기고 대화를 닫기 | **새 작업 등록 → 프로젝트 설정 → Katakuri 목표 연속 실행**을 선택합니다. 등록 후 **작업·실행 관리 → 워크플로 실행**을 누릅니다. [프로필 선택과 목표 등록](docs/KATAKURI_GOAL.ko.md#web) |
 | Katakuri가 멈춘 이유를 보고 이어가기 | 작업 상세에서 대기 조건과 남은 예산을 확인합니다. [근거 제출·예산 조정·재개](docs/KATAKURI_GOAL.ko.md#resume) |

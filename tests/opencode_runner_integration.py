@@ -9,7 +9,7 @@ import tempfile
 import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from agent_workflow import check_advisor_models, profiles
+from agent_workflow import check_advisor_models, profiles, runner_defaults
 from agent_workflow.core import Store, git
 from agent_workflow.runner import execute
 from agent_workflow.workspaces import create_from_profile
@@ -62,10 +62,11 @@ def exercise(server, root):
     git(project, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
     with closing(Store(root / "ledger")) as store:
         profiles.save(store, "local", {
-            "project": str(project), "owner": "opencode", "allowed_paths": ["answer.txt"],
+            "project": str(project), "allowed_paths": ["answer.txt"],
             "checks": [[sys.executable, "check.py"]],
-            "execution": {"models": {"implement": "local/implement", "review": "local/review"}},
+            "execution": {"models": {"review": "local/review"}},
         })
+        runner_defaults.update(store, "opencode", model="local/implement")
         task = create_from_profile(store, "OC", "local", "Write answer.txt", ["Contains 42"])
         server.target = Path(task["project"]) / "answer.txt"
         outcome = execute(store, task["id"], timeout=45, repairs=0, recoveries=0)

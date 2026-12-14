@@ -72,6 +72,16 @@ def stop_background(home):
     raise WorkflowError("데몬 종료 처리 중입니다. 로그를 확인하세요.")
 
 
+def registration_settings(store, read_only=False):
+    from . import goals, katakuri_goal, profiles, runner_defaults
+    registered = profiles.list_profiles(store)
+    if read_only:
+        return {"profiles": registered}
+    return {"runner_defaults": runner_defaults.describe(store, registered),
+            "profiles": [{**p, "katakuri_goal_available": katakuri_goal.supported(p["config"]),
+                          "goal_mode_available": goals.supported(p["config"])} for p in registered]}
+
+
 def handler(home, token, *, read_only=False, observer=False):
     from .opencode import Observer
     opencode = Observer(home)
@@ -292,15 +302,10 @@ def handler(home, token, *, read_only=False, observer=False):
                             if release:
                                 task["release"] = {key: release.get(key) for key in ("stage", "error", "merge_commit", "integration_verification")}
                                 task["release"]["config"] = {"deploy": bool((release.get("config") or {}).get("deploy"))}
-                    from .profiles import list_profiles
-                    from . import goals, katakuri_goal
-                    registered = list_profiles(store)
-                    if not effective_read_only:
-                        registered = [{**p, "katakuri_goal_available": katakuri_goal.supported(p["config"]),
-                                       "goal_mode_available": goals.supported(p["config"])} for p in registered]
                     from .operations import notifications
                     return self.response({"tasks": tasks, "jobs": list_jobs(store),
-                                          "profiles": registered, "notifications": notifications(store),
+                                          **registration_settings(store, effective_read_only),
+                                          "notifications": notifications(store),
                                           "daemon": status(ledger_home), "version": __version__, "csrf_token": token,
                                           "read_only": effective_read_only, "ledger": ledger, "state_home": str(ledger_home)})
                 if path.startswith("/api/job-log/"):
@@ -386,12 +391,13 @@ def handler(home, token, *, read_only=False, observer=False):
                     from .profiles import identifier, strings
                     preview = self.path.endswith("/preview")
                     fields = {"profile", "criteria"} if preview else {"profile", "criteria", "input_digest", "providers"}
-                    if set(data) - {"provider"} != fields or ("provider" in data and data["provider"] not in PROVIDERS):
+                    if set(data) - {"provider", "profile_digest"} != fields or ("provider" in data and data["provider"] not in PROVIDERS):
                         raise WorkflowError("추천 요청 항목을 확인하세요.")
                     profile = identifier(data["profile"])
                     criteria = strings(data["criteria"], "criteria")
                     if preview:
-                        return self.response(recommend(home, profile, criteria, provider=data.get("provider"), preview=True))
+                        return self.response(recommend(home, profile, criteria, provider=data.get("provider"),
+                                                       expected_profile_digest=data.get("profile_digest"), preview=True))
                     digest = data["input_digest"]
                     providers = strings(data["providers"], "providers")
                     if not isinstance(digest, str) or len(digest) != 64:
@@ -400,6 +406,7 @@ def handler(home, token, *, read_only=False, observer=False):
                         return self.response({"error": "다른 검사 추천을 실행 중입니다. 완료 후 다시 시도하세요."}, 409)
                     try:
                         result = recommend(home, profile, criteria, provider=data.get("provider"),
+                                           expected_profile_digest=data.get("profile_digest"),
                                            expected_input_digest=digest, expected_providers=providers)
                     finally:
                         advisor_lock.release()
@@ -410,6 +417,19 @@ def handler(home, token, *, read_only=False, observer=False):
                     return self.response(feedback(home, identifier(data.get("task_id")),
                                                   strings(data.get("expected_groups"), "expected_groups")))
                 store = Store(home)
+                if self.path == "/api/runner":
+                    from . import runner_defaults
+                    if set(data) == {"reset"} and data["reset"] is True:
+                        result = runner_defaults.update(store)
+                    elif (data.get("owner") in PROVIDERS and not set(data) - {"owner", "model", "legacy_profiles", "keep_profiles"}
+                          and isinstance(data.get("legacy_profiles", []), list) and isinstance(data.get("keep_profiles", []), list)):
+                        result = runner_defaults.update(store, data["owner"], model=data.get("model"),
+                                                        adopt_legacy=data.get("legacy_profiles", False),
+                                                        keep_profiles=data.get("keep_profiles", []))
+                    else:
+                        raise WorkflowError("기본 실행기, 모델과 전환할 프로필을 확인하세요.")
+                    store.db.execute("BEGIN")
+                    return self.response({**registration_settings(store), "updated_profiles": result["updated_profiles"]})
                 if self.path in {"/api/hold", "/api/unhold"}:
                     from .core import set_hold, clear_hold
                     task_id = data.get("task_id")
@@ -463,7 +483,7 @@ def handler(home, token, *, read_only=False, observer=False):
                     if self.path != "/api/tasks":
                         from . import goals, katakuri_goal
                         legacy = self.path == "/api/katakuri-goals"
-                        fields = {"id", "profile", "goal", "criteria", "isolate", "check_groups",
+                        fields = {"id", "profile", "profile_digest", "goal", "criteria", "isolate", "check_groups",
                                   "max_reported_tokens", "agent_names", "recommendation_id"}
                         if legacy:
                             fields.update(("instrument", "milestone"))
@@ -473,7 +493,8 @@ def handler(home, token, *, read_only=False, observer=False):
                         engine = katakuri_goal if legacy else goals
                         options = {key: data[key] for key in ("instrument", "milestone") if key in data}
                         task = engine.create(store, task_id, profile, goal, criteria, groups,
-                                             data.get("max_reported_tokens"), recommendation_id=rec_id, **options)
+                                             data.get("max_reported_tokens"), recommendation_id=rec_id,
+                                             expected_profile_digest=data.get("profile_digest"), **options)
                     else:
                         # A management client may choose another runner for an ordinary
                         # task, but cannot remove a profile's required review. Goals
@@ -483,6 +504,7 @@ def handler(home, token, *, read_only=False, observer=False):
                             raise WorkflowError("지원하는 구현·검토 실행기를 선택하세요.")
                         task = create_from_profile(store, task_id, profile, goal, criteria, isolate=isolate,
                                                    owner=data.get("owner"), reviewer=data.get("reviewer"),
+                                                   expected_profile_digest=data.get("profile_digest"),
                                                    check_groups=groups, recommendation_id=rec_id)
                     names = {role: name.strip() for role, name in names.items() if name.strip()}
                     if names:

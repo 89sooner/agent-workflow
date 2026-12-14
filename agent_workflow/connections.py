@@ -11,8 +11,8 @@ from pathlib import Path
 import sqlite3
 import subprocess
 
-from .agents import default_reviewer
-from .core import Store, WorkflowError, atomic_write, create_task, new_task_id, now, project_root
+from . import runner_defaults
+from .core import Store, WorkflowError, atomic_write, new_task_id, now, project_root
 
 
 def state_home(home=None):
@@ -301,6 +301,19 @@ def connect(home, project, ledgers=(), profile=None, criteria=None, scope=None, 
     return {"connection": record, "discovery": discovery, "execution_started": False}
 
 
+def registered_runner_profile(store, project):
+    """Use only an explicitly connected profile in this ledger, never guess by path."""
+    from . import profiles
+    key = project_key(project_root(project))
+    for link in load_registry(store.home)["projects"]:
+        if link["id"] == key and link.get("profile") and link.get("registration_home") == str(store.home):
+            record = profiles.get(store, link["profile"])
+            if project_key(record["config"]["project"]) != key:
+                raise WorkflowError("연결한 프로필이 다른 프로젝트를 가리킵니다.")
+            return record
+    return None
+
+
 def start_registered(home, goal, project=".", criteria=None, *, checks=(), owner=None, reviewer=None,
                      name=None, reviewer_name=None, check_groups=None, recommendation_id=None, isolate=None):
     home = state_home(home)
@@ -337,8 +350,8 @@ def start_registered(home, goal, project=".", criteria=None, *, checks=(), owner
                                        reviewer=reviewer, scope=record["scope"], check_groups=check_groups,
                                        expected_project=project, recommendation_id=recommendation_id, isolate=isolate)
         else:
-            task = create_task(store, task_id, project, goal, criteria, [], list(checks), owner or "claude",
-                               reviewer or default_reviewer(owner), record["scope"])
+            task = runner_defaults.create_unprofiled(store, task_id, project, goal, criteria, [],
+                                                     list(checks), owner, reviewer, record["scope"])
         if names:
             task["agent_names"] = names
             store.save(task, "agent_names_assigned", {"names": names})

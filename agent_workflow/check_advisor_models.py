@@ -30,9 +30,9 @@ SYSTEM_PROMPT = (
 MAX_OUTPUT = 256 * 1024
 
 
-def _argv(provider, executable, directory, system_prompt=SYSTEM_PROMPT, schema=SCHEMA):
+def _argv(provider, executable, directory, system_prompt=SYSTEM_PROMPT, schema=SCHEMA, model=None):
     if provider == "opencode":
-        return opencode_runner.command(executable)
+        return opencode_runner.command(executable, model)
     if provider == "claude":
         return [executable, "--safe-mode", "--restricted", "-p",
                 "--system-prompt", system_prompt, "--tools", "", "--disable-slash-commands",
@@ -72,7 +72,7 @@ def _decode(path):
     return json.loads(raw)
 
 
-def ask_json(provider, prompt, timeout, *, system_prompt, schema, call=None):
+def ask_json(provider, prompt, timeout, *, system_prompt, schema, call=None, model=None):
     """Return the decoded reply. Count the CLI launch even when the reply is unusable."""
     if call is not None:
         call.update(calls=0, models_reported=[])
@@ -86,7 +86,7 @@ def ask_json(provider, prompt, timeout, *, system_prompt, schema, call=None):
     # Use a fixed system temporary root: TMPDIR can point inside the project.
     with tempfile.TemporaryDirectory(prefix="agent-workflow-advisor-", dir="/tmp") as temp:
         directory = Path(temp)
-        argv = _argv(provider, str(Path(executable).absolute()), directory, system_prompt, schema)
+        argv = _argv(provider, str(Path(executable).absolute()), directory, system_prompt, schema, model)
         env = None
         if provider == "opencode":
             env = {**os.environ, **opencode_runner.environment("advisor")}
@@ -129,9 +129,9 @@ def ask_json(provider, prompt, timeout, *, system_prompt, schema, call=None):
         return result
 
 
-def ask(provider: str, prompt: str, timeout: int = 90, *, call=None) -> dict:
+def ask(provider: str, prompt: str, timeout: int = 90, *, call=None, model=None) -> dict:
     """Obtain one advisory answer. The caller validates group membership against its profile."""
-    result = ask_json(provider, prompt, timeout, system_prompt=SYSTEM_PROMPT, schema=SCHEMA, call=call)
+    result = ask_json(provider, prompt, timeout, system_prompt=SYSTEM_PROMPT, schema=SCHEMA, call=call, model=model)
     if (not isinstance(result, dict) or set(result) != {"groups", "reason"}
             or not isinstance(result["groups"], list)
             or not all(isinstance(name, str) and name.strip() for name in result["groups"])

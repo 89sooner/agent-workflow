@@ -11,6 +11,7 @@ type Props = {
   onCreated: (id: string) => void;
 };
 type Profile = {
+  runner_overrides?: string[];
   katakuri_goal_available?: boolean;
   goal_mode_available?: boolean;
   name: string;
@@ -24,7 +25,14 @@ type Profile = {
     workspace?: { isolate?: boolean };
   };
 };
-type LedgerState = { ledger: string; state_home: string; read_only: boolean; profiles: Profile[] };
+type Defaults = {
+  configured: boolean;
+  owner: string;
+  model: string | null;
+  legacy_candidates: string[];
+};
+type Settings = { profiles: Profile[]; runner_defaults: Defaults };
+type LedgerState = Settings & { ledger: string; state_home: string; read_only: boolean };
 type Receipt = {
   id: string;
   created_at: string;
@@ -40,15 +48,116 @@ type GroupsProps = {
   onLink: (record: Receipt) => void;
 };
 
-function reviewerFor(owner: string, defaults: Profile["config"]) {
-  if (owner === defaults.owner) return defaults.reviewer;
-  if (owner === "opencode") return "opencode-session";
-  if (owner !== defaults.reviewer) return defaults.reviewer;
-  return owner === "codex" ? "codex-session" : "codex";
+const runnerNames: Record<string, string> = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
+
+function reviewerFor(owner: string, profile: Profile) {
+  const { config, runner_overrides } = profile;
+  if (owner === config.owner) return config.reviewer;
+  if (runner_overrides?.includes("reviewer") !== false && owner !== config.reviewer) return config.reviewer;
+  return owner === "claude" ? "codex" : owner + "-session";
 }
 
 function explain(error: unknown) {
   return error instanceof Error ? error.message : "요청을 완료하지 못했습니다.";
+}
+
+function RunnerSettings({ defaults, token, disabled, onBusy, onSaved }: {
+  defaults: Defaults;
+  token: string;
+  disabled: boolean;
+  onBusy: (busy: boolean) => void;
+  onSaved: (settings: Settings) => void;
+}) {
+  const [owner, setOwner] = useState(defaults.owner);
+  const [model, setModel] = useState(defaults.model ?? "");
+  const [adopt, setAdopt] = useState(false);
+  const [keep, setKeep] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+
+  async function save(reset: boolean) {
+    if (pending.current) return;
+    const request = new AbortController();
+    pending.current = request;
+    setError("");
+    setMessage("");
+    onBusy(true);
+    try {
+      const result = await configure<Settings & { updated_profiles: string[] }>(
+        "/api/runner",
+        reset ? { reset: true } : {
+          owner,
+          model: model.trim() || null,
+          ...(adopt ? { legacy_profiles: defaults.legacy_candidates, keep_profiles: keep } : {}),
+        },
+        token,
+        request.signal,
+      );
+      if (request.signal.aborted) return;
+      onSaved(result);
+      setOwner(result.runner_defaults.owner);
+      setModel(result.runner_defaults.model ?? "");
+      setAdopt(false);
+      setKeep([]);
+      setMessage(`저장했습니다. 프로젝트 설정 ${result.updated_profiles.length}개가 변경됐습니다.`);
+    } catch (e) {
+      if (!request.signal.aborted) setError(explain(e));
+    } finally {
+      pending.current = null;
+      if (!request.signal.aborted) onBusy(false);
+    }
+  }
+
+  return (
+    <details className="create-choice" id="runner-settings">
+      <summary>전역 기본 실행기 · 현재 {runnerNames[defaults.owner]}</summary>
+      <fieldset className="create-fields" disabled={disabled}>
+        <p className="create-muted">이 관리 원장의 모든 프로젝트에 적용합니다. 프로젝트별 지정과 기존 작업은 유지합니다.</p>
+        <div className="create-name-pair">
+          <label>기본 구현 실행기
+            <select id="runner-default" value={owner} onChange={e => {
+              setOwner(e.target.value);
+              setModel(e.target.value === defaults.owner ? defaults.model ?? "" : "");
+              setMessage("");
+            }}>
+              {Object.entries(runnerNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          </label>
+          <label>기본 모델 <small>선택</small>
+            <input id="runner-model" value={model} maxLength={160} onChange={e => {
+              setModel(e.target.value);
+              setMessage("");
+            }} placeholder={owner === "opencode" ? "provider/model" : "CLI 기본 모델"} />
+          </label>
+        </div>
+        <small>기본 리뷰는 {owner === "claude" ? "Codex" : runnerNames[owner] + "의 별도 세션"}에서 실행합니다.</small>
+        {defaults.legacy_candidates.length > 0 && (
+          <div>
+            <label className="create-check">
+              <input type="checkbox" checked={adopt} onChange={e => { setAdopt(e.target.checked); setMessage(""); }} />
+              구버전 프로필 {defaults.legacy_candidates.length}개도 전역 설정 사용
+            </label>
+            <small>이전 버전에서는 Claude 구현과 Codex 리뷰를 직접 지정했는지 구분할 수 없습니다.</small>
+            {adopt && defaults.legacy_candidates.map(name => (
+              <label className="create-check" key={name}>
+                <input type="checkbox" checked={!keep.includes(name)}
+                  onChange={e => setKeep(e.target.checked ? keep.filter(k => k !== name) : [...keep, name])} />
+                {name}
+              </label>
+            ))}
+          </div>
+        )}
+        <div>
+          <button type="button" className="connect-primary" onClick={() => save(false)}>기본값 저장</button>
+          {defaults.configured && <button type="button" onClick={() => save(true)}>내장 기본값 복원</button>}
+        </div>
+        {error && <p role="alert">{error}</p>}
+        {message && <small role="status">{message}</small>}
+      </fieldset>
+    </details>
+  );
 }
 
 function RecentPicker({
@@ -222,6 +331,7 @@ type Preview = {
   input_digest: string;
   available_groups: string[];
   providers: string[];
+  opencode_model?: string;
   input: { change?: { paths: string[] }; [key: string]: unknown };
 };
 type ModelSelection = {
@@ -280,6 +390,7 @@ function Advisor({
     try {
       const input = {
         profile: profile.name,
+        profile_digest: profile.digest,
         criteria,
         ...(owner === "opencode" ? { provider: owner } : {}),
       };
@@ -362,6 +473,7 @@ function Advisor({
             {JSON.stringify(preview.input, null, 2)}
           </pre>
           <p id="advisor-providers">
+            {preview.opencode_model && `OpenCode 모델 ${preview.opencode_model} · `}
             {preview.providers.length
               ? `${preview.providers.join(" → ")} · 다음 버튼을 누르면 위 입력을 전송하며 계정 사용량이 발생할 수 있습니다.`
               : "이 프로필은 공통 검사만 사용합니다."}
@@ -443,9 +555,11 @@ function CreateForm({
   onCreated,
   onClose,
   onBusy,
+  savingDefaults,
 }: Props & {
   profiles: Profile[];
   onBusy: (busy: boolean) => void;
+  savingDefaults: boolean;
 }) {
   const [name, setName] = useState(
     () => {
@@ -521,8 +635,10 @@ function CreateForm({
         {
           id,
           profile: selected.name,
+          profile_digest: selected.digest,
           ...(owner !== selected.config.owner ? { owner } : {}),
-          ...(reviewer !== selected.config.reviewer ? { reviewer } : {}),
+          ...(reviewer !== "none" && (reviewer !== selected.config.reviewer || owner !== selected.config.owner)
+            ? { reviewer } : {}),
           goal: goal.trim(),
           criteria,
           isolate: persistentGoal || isolate,
@@ -554,7 +670,7 @@ function CreateForm({
   }
   return (
     <form id="create-form" onSubmit={submit}>
-      <fieldset className="create-fields" disabled={busy}>
+      <fieldset className="create-fields" disabled={busy || savingDefaults}>
         <label htmlFor="create-profile">프로젝트 설정</label>
         <select
           id="create-profile"
@@ -586,7 +702,8 @@ function CreateForm({
         </select>
         {selected && (
           <>
-            <p className="create-muted">{selected.config.project}</p>
+            <p className="create-muted">{selected.config.project} · {ownerOverride && !persistentGoal
+              ? "이번 작업에만 지정" : selected.runner_overrides?.includes("owner") === false ? "전역 기본 실행기 사용" : "프로젝트 실행기 사용"}</p>
             <div className="create-name-pair">
               <label>
                 구현 실행기
@@ -596,8 +713,8 @@ function CreateForm({
                   disabled={persistentGoal}
                   onChange={(e) => {
                     const next = e.target.value;
-                    setOwnerOverride(next);
-                    setReviewerOverride(reviewerFor(next, selected.config));
+                    setOwnerOverride(next === selected.config.owner ? "" : next);
+                    setReviewerOverride(next === selected.config.owner ? "" : reviewerFor(next, selected));
                   }}
                 >
                   <option value="claude">Claude Code</option>
@@ -625,7 +742,7 @@ function CreateForm({
             <small>
               {persistentGoal
                 ? "목표 연속 실행은 프로젝트 설정에 등록한 실행기를 사용합니다."
-                : "이 작업에만 적용됩니다. 역할별 모델과 실행 한도는 프로젝트 설정을 따릅니다."}
+                : "여기서 바꾼 실행기는 이번 작업에만 적용됩니다."}
               {(owner === "opencode" || reviewer.startsWith("opencode")) &&
                 " OpenCode CLI는 관측 서버 연결 없이 새 세션으로 실행합니다."}
             </small>
@@ -835,7 +952,7 @@ function CreateForm({
           type="button"
           id="create-close"
           onClick={onClose}
-          disabled={busy}
+          disabled={busy || savingDefaults}
         >
           취소
         </button>
@@ -843,7 +960,7 @@ function CreateForm({
           type="submit"
           id="create-submit"
           className="connect-primary"
-          disabled={!selected || busy}
+          disabled={!selected || busy || savingDefaults}
         >
           {busy ? "등록 중…" : "작업 등록"}
         </button>
@@ -858,6 +975,8 @@ function DialogBody(props: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   const initialProject = useRef(props.project);
   const [stateHome, setStateHome] = useState("");
+  const [defaults, setDefaults] = useState<Defaults | null>(null);
+  const [savingDefaults, setSavingDefaults] = useState(false);
   const [profiles, setProfiles] = useState<Profile[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -898,6 +1017,7 @@ function DialogBody(props: Props) {
           );
         }
         setStateHome(state.state_home);
+        setDefaults(state.runner_defaults);
         setProfiles(state.profiles);
       })
       .catch((e) => {
@@ -914,7 +1034,7 @@ function DialogBody(props: Props) {
       aria-labelledby="create-title"
       onCancel={(e) => {
         e.preventDefault();
-        if (!busy) onClose();
+        if (!busy && !savingDefaults) onClose();
       }}
     >
       <header className="create-heading">
@@ -923,6 +1043,13 @@ function DialogBody(props: Props) {
         </h2>
         <p className="create-muted">등록 후 작업 상세에서 실행을 시작할 수 있습니다.</p>
       </header>
+      {defaults && profiles && !error && (
+        <RunnerSettings defaults={defaults} token={token} disabled={busy || savingDefaults}
+          onBusy={setSavingDefaults} onSaved={next => {
+            setProfiles(next.profiles);
+            setDefaults(next.runner_defaults);
+          }} />
+      )}
       {error ? (
         <>
           <p role="alert">{error}</p>
@@ -938,6 +1065,7 @@ function DialogBody(props: Props) {
           profiles={profiles}
           project={initialProject.current}
           onBusy={setBusy}
+          savingDefaults={savingDefaults}
         />
       ) : (
         <section>
@@ -949,7 +1077,7 @@ function DialogBody(props: Props) {
         </section>
       )}
       {(error || !profiles?.length) && (
-        <button id="create-close" type="button" onClick={onClose}>
+        <button id="create-close" type="button" disabled={savingDefaults} onClick={onClose}>
           닫기
         </button>
       )}

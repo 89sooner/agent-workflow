@@ -157,7 +157,11 @@ independent review; it is never a model-reported success. Permission, quota, out
 credits, invalid responses and cancellation stop the run. Resume after addressing
 the cause, or use `assign` to select another available agent.
 
-For an OpenCode-only workflow, use `--owner opencode --reviewer opencode-session`.
+Check `runner show` in the registration ledger and `profile show NAME` before choosing roles.
+Leave inherited roles and model fields out of a new profile unless the user requests a project override.
+For a ledger-wide OpenCode default, use `runner set opencode` with an optional approved
+`--model provider/model`. Review `legacy_candidates` before using `--adopt-legacy-defaults`.
+For one OpenCode-only workflow, use `--owner opencode --reviewer opencode-session`.
 Check the execution account's OpenCode provider and model before sending project data.
 The local CLI uses global or explicit settings with automatic project config disabled.
 `opencode connect` is optional and observes sessions only. For check advice use

@@ -72,6 +72,16 @@
 .task-create-dialog .create-choice button {
   margin-top: 8px;
 }
+.task-create-dialog #runner-settings {
+  margin-bottom: 14px;
+}
+.task-create-dialog #runner-settings button + button {
+  margin-left: 8px;
+}
+.task-create-dialog #runner-default {
+  display: block;
+  margin-top: 5px;
+}
 .task-create-dialog legend {
   padding: 0 4px;
   font-size: 13px;
