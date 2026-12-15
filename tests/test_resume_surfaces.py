@@ -8,7 +8,7 @@ import test_workflow as fixtures
 from agent_workflow import cli, resume_metrics, session_notes
 from agent_workflow.closure import finalize
 from agent_workflow.core import Store, WorkflowError, complete, create_task, encode, set_hold
-from agent_workflow.connections import connect
+from agent_workflow.connections import connect, task_key
 from agent_workflow.runner import brief
 
 
@@ -67,6 +67,9 @@ class ResumeSurfacesTests(unittest.TestCase):
                 include_temporary=False, include_default=False)
         rows = self.read("pickup", "--project", str(self.project))["registered_tasks"]
         by_ledger = {r["resume_packet"]["ledger"]: r["resume_packet"] for r in rows}
+        for home in (self.store.home, other):
+            self.assertEqual(by_ledger[str(home)]["task_key"], task_key(home, primary["id"]))
+        self.assertNotEqual(by_ledger[str(other)]["task_key"], by_ledger[str(self.store.home)]["task_key"])
         self.assertEqual(by_ledger[str(other)]["next_action"]["action"], "held")
         self.assertEqual(by_ledger[str(other)]["goal"], "다른 목표")
         self.assertIn("운영자 확인", by_ledger[str(other)]["uncertainties"])
