@@ -58,8 +58,10 @@ def _database(home, *, write=False, create=False):
             db.execute("""CREATE TABLE IF NOT EXISTS closes(
                 note_key TEXT PRIMARY KEY, project TEXT NOT NULL, ref TEXT NOT NULL, tool_ms INTEGER NOT NULL)""")
         if write and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='timers'").fetchone():
-            if "stale_evidence_used" not in {row[1] for row in db.execute("PRAGMA table_info(timers)")}:
-                db.execute("ALTER TABLE timers ADD COLUMN stale_evidence_used INTEGER")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(timers)")}
+            for field in ("stale_evidence_used", "first_action_correct"):
+                if field not in columns:
+                    db.execute(f"ALTER TABLE timers ADD COLUMN {field} INTEGER")
         yield db
         db.commit()
     except (sqlite3.Error, OSError) as exc:
@@ -75,8 +77,9 @@ def _receipt(row):
     if data["wrong_pick"] is not None:
         data["wrong_pick_count"] = data["wrong_pick"]
         data["wrong_pick"] = bool(data["wrong_pick"])
-    used = data.get("stale_evidence_used")
-    data["stale_evidence_used"] = None if used is None else bool(used)
+    for field in ("stale_evidence_used", "first_action_correct"):
+        value = data.get(field)
+        data[field] = None if value is None else bool(value)
     data["elapsed_ms"] = data["finished_ms"] - data["started_ms"] if data["state"] == "finished" else None
     return data
 
@@ -135,7 +138,8 @@ def start_pickup(home, result, started, *, classic=False):
     return _start(home, _saved_scope(git), "pickup", started, evidence)
 
 
-def finish(home, ident, project, *, wrong_pick=False, wrong_picks=None, reexplanations=0, stale_evidence_used=None):
+def finish(home, ident, project, *, wrong_pick=False, wrong_picks=None, reexplanations=0,
+           stale_evidence_used=None, first_action_correct=None):
     """Confirm that work on the correct action is starting; replay only matching feedback."""
     ended = wall_ms()
     if type(wrong_pick) is not bool or type(reexplanations) is not int or not 0 <= reexplanations <= 100000:
@@ -146,6 +150,8 @@ def finish(home, ident, project, *, wrong_pick=False, wrong_picks=None, reexplan
         raise WorkflowError("잘못 선택한 작업 횟수를 0~100000 범위로 지정하세요.")
     if stale_evidence_used is not None and type(stale_evidence_used) is not bool:
         raise WorkflowError("오래된 근거를 현재 근거로 사용했는지 지정하세요.")
+    if first_action_correct is not None and type(first_action_correct) is not bool:
+        raise WorkflowError("처음 선택한 행동이 적절했는지 지정하세요.")
     root, ref = _scope(project)
     with _database(home, write=True) as db:
         if ident is None:
@@ -161,13 +167,15 @@ def finish(home, ident, project, *, wrong_pick=False, wrong_picks=None, reexplan
             raise WorkflowError("시작한 작업 트리·브랜치를 확인하세요. 같은 트리에서 브랜치를 바로잡았다면 --wrong-pick을 사용하세요.")
         if row["state"] == "finished":
             if (row["wrong_pick"] != wrong_picks or row["reexplanations"] != reexplanations
-                    or row["stale_evidence_used"] != stale_evidence_used):
+                    or row["stale_evidence_used"] != stale_evidence_used
+                    or row["first_action_correct"] != first_action_correct):
                 raise WorkflowError("이미 다른 피드백으로 종료된 측정입니다.")
             return _receipt(row)
         if row["state"] != "active" or ended < row["started_ms"]:
             raise WorkflowError("종료할 수 없는 측정입니다. 상태와 시스템 시각을 확인하세요.")
-        db.execute("UPDATE timers SET state='finished',finished_ms=?,wrong_pick=?,reexplanations=?,stale_evidence_used=? WHERE id=?",
-                   (ended, wrong_picks, reexplanations, stale_evidence_used, ident))
+        db.execute("""UPDATE timers SET state='finished',finished_ms=?,wrong_pick=?,reexplanations=?,
+                      stale_evidence_used=?,first_action_correct=? WHERE id=?""",
+                   (ended, wrong_picks, reexplanations, stale_evidence_used, first_action_correct, ident))
         return _receipt(_record(db, ident))
 
 
@@ -226,8 +234,12 @@ def summary(home, project):
         else:
             known = [r["stale_evidence_used"] for r in completed
                      if "stale_evidence_used" in r.keys() and r["stale_evidence_used"] is not None]
+            rated = [r["first_action_correct"] for r in completed
+                     if "first_action_correct" in r.keys() and r["first_action_correct"] is not None]
             stats.update(wrong_picks=sum(r["wrong_pick"] for r in completed),
                          reexplanations=sum(r["reexplanations"] for r in completed),
+                         first_action_reported=len(rated), first_action_correct=sum(rated),
+                         first_action_accuracy=sum(rated) / len(rated) if rated else None,
                          stale_evidence_used=sum(known) if known else None, stale_evidence_reported=len(known))
         return stats
     for mode in ("manual", "pickup", "close"):

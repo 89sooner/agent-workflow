@@ -321,7 +321,7 @@ class SessionNotesTests(unittest.TestCase):
         self.assertFalse(second["saved"])
         self.assertEqual(first["exported_worklog"], second["exported_worklog"])
         dest.write_text("my edited journal")
-        with self.assertRaisesRegex(WorkflowError, "로컬 작업일지"):
+        with self.assertRaisesRegex(WorkflowError, "로컬 세션 메모"):
             self.close(worklog_dir=vault)
         self.assertEqual(list(vault.iterdir()), [dest])
         self.assertEqual(dest.read_text(), "my edited journal")

@@ -234,9 +234,31 @@ agent-workflow close-session --summary '표시값을 설정에서 읽도록 변�
 agent-workflow pickup
 ```
 
-다음 세션을 같은 Git 작업 트리와 브랜치에서 시작하면 `next_action`과 기록 당시·현재 HEAD, 변경 경로 상태를 함께 볼 수 있다. 최초 사용이면 `found=false`여도 기존 `agent-context` 문서와 등록 작업이 있을 수 있다. 일지 사본도 필요하면 마감할 때 `--worklog-dir`에 기존 디렉터리를 준다. 사본 생성 실패 시 출력된 로컬 일지를 보존하고 대상 폴더 문제를 해결한다.
+다음 세션을 같은 Git 작업 트리와 브랜치에서 시작하면 `next_action`과 기록 당시·현재 HEAD, 변경 경로 상태를 함께 볼 수 있다. 최초 사용이면 `found=false`여도 기존 `agent-context` 문서와 등록 작업이 있을 수 있다. 세션 메모 사본도 필요하면 마감할 때 `--worklog-dir`에 기존 디렉터리를 준다. 사본 생성 실패 시 출력된 로컬 메모를 보존하고 대상 폴더 문제를 해결한다.
 
 등록 작업이 있는 경우 `registered_tasks[].evidence`를 읽는다. `current`는 현재 코드에 유효한 통과 기록, `failed`는 현재 입력에서 실패, `stale`은 입력 변경, `missing`은 증거 없음, `unavailable`은 비교 불가다. `rerun_checks=null`이면 이유를 먼저 읽는다. 가벼운 메모의 변경 경로 비교는 파일 내용을 보증하지 않는다. **등록된 작업의 검사 증거**는 내용 지문과 참조·보호 경로까지 확인한다. 완료된 작업 이후 코드가 바뀌었으면 새 작업으로 검증한다.
+
+<a id="resume-actions"></a>
+
+### 등록 작업을 다시 시작할 때 가장 먼저 할 일
+
+작업 범위는 사용자 요청과 승인한 WP에서, 진행 상태는 선택한 원장에서 확인한다. `pickup --compact`로 후보를 찾고
+해당 작업의 `resume-view`를 읽는다. 조회만으로 검사나 원격 작업이 시작되지는 않는다.
+
+| 중단 상황 | 첫 행동 |
+|---|---|
+| 구현 직후 중단 | `verify_partial`이면 남은 변경을 보존하고 해당 코드를 검사한다. |
+| 검사 직후 중단 | 현재 입력에 유효한 검사 근거를 확인하고 `review`로 독립 리뷰를 진행한다. |
+| 검사 후 관련 파일 변경 | `recheck`에 따라 영향을 받는 검사를 다시 실행한다. |
+| PR 생성 응답 유실 | `reconcile_pr`로 저장소, 양쪽 브랜치, 후보 SHA가 같은 기존 PR부터 찾는다. |
+| 병합 응답 유실 | `reconcile_merge`로 GitHub의 병합 여부와 원격 대상 브랜치의 병합 커밋 포함 여부를 대조한다. |
+| 후보가 여러 개 | `choose_task`이면 목표·원장·작업 트리를 대조한다. 가장 최근이라는 이유로 선택하지 않는다. |
+| 준비만 요청 | `--prepare-only`로 조회하고 필요한 근거와 보류한 다음 행동을 보고한다. |
+| 일지와 현재 근거 불일치 | `--worklog FILE`의 `inspect_worklog` 안내에 따라 차이를 설명하고 현재 근거를 확인한다. |
+
+예를 들어 어제 일지의 `verification_status`가 `passed`여도 오늘 파일이 바뀌면 `different_fields`에 해당 필드가 나온다.
+현재 `valid_evidence`에 검사 근거가 없고 `ledger_next_action`이 `recheck`라면 변경 범위를 확인한 후 재검사한다.
+배포를 확인할 때는 대상 환경에서 실제로 관측한 버전을 사용한다.
 
 ### 재개 시간을 별도 기록표 없이 비교하기
 
@@ -246,14 +268,14 @@ agent-workflow pickup
 # 첫 번째 세션: 평소 방식. 원장 메모를 보여주지 않고 시계만 시작한다.
 agent-workflow resume-time start
 # 처음 올바른 작업을 시작할 때. 맥락 재설명이 1번 있었다고 가정한다.
-agent-workflow resume-time finish --reexplanations 1
+agent-workflow resume-time finish --first-action incorrect --reexplanations 1
 ```
 
 ```bash
 # 두 번째 세션: 인계 내용과 측정 ID를 함께 받는다.
 agent-workflow pickup --measure
 # 표시된 인계를 읽고 첫 수정·검사를 시작할 때 호출한다.
-agent-workflow resume-time finish
+agent-workflow resume-time finish --first-action correct
 agent-workflow resume-time report
 ```
 

@@ -390,7 +390,7 @@ def release_diagnosis(task):
                                                    "호스트에서 생성이 취소됐음을 확인한 경우 같은 대상으로 PR을 생성하고 재개하세요.")
         else:
             reason = "PR 병합 요청 의도를 기록했습니다. 병합 결과는 아직 확인되지 않았습니다."
-            action, next_action = "reconcile_merge", ("재개 시 같은 PR의 병합 여부와 병합 커밋 SHA를 조회합니다. "
+            action, next_action = "reconcile_merge", ("같은 PR의 병합 여부를 조회하고 병합 커밋 SHA가 원격 대상 브랜치에 포함됐는지 확인하세요. "
                                                        "호스트에서 이전 요청이 종료됐고 PR이 열려 있으면 정책에 따라 병합한 뒤 재개하세요.")
     elif state in {"started", "failed"}:
         stage = "deployment"

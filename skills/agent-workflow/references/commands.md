@@ -12,6 +12,25 @@ Use the first lookup for a general continuation. Use the second for an exact goa
 Read `guidance` and inspect the matching task. Never interpret a lookup as an execution request.
 See the [pickup decision table](../../../docs/USER_GUIDE.ko.md#pickup).
 
+## Prepare or compare a managed task
+
+```bash
+agent-workflow pickup --compact --prepare-only
+agent-workflow --home LEDGER resume-view TASK_ID --prepare-only
+agent-workflow --home LEDGER resume-view TASK_ID --worklog /path/to/worklog.md
+```
+
+Preparation keeps the returned lookup read-only. Stop after summarizing the evidence.
+Combine both flags on `resume-view` to compare a worklog during preparation.
+Read `worklog_comparison.status`, `different_fields` and the current packet.
+`ledger_next_action` is the deferred action when preparation or a discrepancy takes priority.
+`handoff TASK_ID` writes a local draft. `finalize TASK_ID` also exports it when
+`exports.directory` is configured. Neither command belongs in preparation.
+
+For a requested measurement, start with `pickup --measure`. At the first correct
+action, record confirmed feedback with e.g. `resume-time finish --first-action incorrect --reexplanations 1`
+if the initial choice needed correction. Omit the rating when unknown.
+
 ## Register a new task
 
 Omit the ID to generate one for `create`, `goal create`, or `katakuri-goal create`.

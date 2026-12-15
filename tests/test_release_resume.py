@@ -67,8 +67,13 @@ class ReleaseResumeTests(unittest.TestCase):
         # Status must be a read of the ledger even when a release effect is indeterminate.
         with patch.object(release, "github_api", side_effect=AssertionError("unexpected remote read")), \
                 patch.object(release, "release_command", side_effect=AssertionError("unexpected observer")):
-            return dispatch(parser().parse_args(["--home", str(self.store.home),
-                                                 "release-status", self.task["id"]]))["recovery"]
+            def read(command):
+                return dispatch(parser().parse_args(["--home", str(self.store.home), command, self.task["id"]]))
+            recovery = read("release-status")["recovery"]
+            if recovery and recovery["action"] in {"reconcile_pr", "reconcile_merge"}:
+                packet = read("resume-view")
+                self.assertEqual(packet["next_action"]["action"], recovery["action"])
+            return recovery
 
     def test_lost_pr_creation_and_merge_responses(self):
         self.finish()
@@ -101,7 +106,8 @@ class ReleaseResumeTests(unittest.TestCase):
             second = self.diagnosis()
             self.assertEqual(second["action"], "reconcile_merge")
             self.assertIn("#17", " ".join(second["confirmed_effects"]))
-            self.assertIn("병합", second["next_action"])
+            self.assertIn("병합 커밋 SHA", second["next_action"])
+            self.assertIn("원격 대상 브랜치", second["next_action"])
             with self.assertRaisesRegex(WorkflowError, "병합 요청의 결과가 확인되지"):
                 self.run_release()  # GitHub read replica still reports the old open state.
             api.pending_view = None

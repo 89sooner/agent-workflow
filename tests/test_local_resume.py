@@ -155,6 +155,9 @@ class LocalResumeTests(unittest.TestCase):
         if goal_count:
             self.assertEqual(self.cli("katakuri-goal", "status", "P1")["recovery"], diagnosis)
         self.assertEqual(diagnosis["action"], "verify_partial" if fault == "owner" else "review")
+        packet = self.cli("resume-view", "P1")
+        self.assertEqual(packet["next_action"]["action"], diagnosis["action"])
+        self.assertEqual("verification" in {r["kind"] for r in packet["valid_evidence"]}, fault == "checks")
         self.assertTrue(diagnosis["reason"] and diagnosis["confirmed_effects"] and diagnosis["next_action"])
         counts_before = self.log.read_text().splitlines()
         self.assertEqual(counts_before, ["owner", "write"] + (["check"] if fault == "checks" else []))
@@ -202,6 +205,7 @@ class LocalResumeTests(unittest.TestCase):
         diagnosis = local_diagnosis(self.store.get("P1"), snapshot(task["project"]))
         self.assertEqual(diagnosis["action"], "recheck")
         self.assertIn("환경", diagnosis["reason"])
+        self.assertEqual(self.cli("resume-view", "P1")["next_action"]["action"], "recheck")
         self.execute_child("none", 0)
         self.assertEqual(self.log.read_text().splitlines(), ["owner", "write", "check", "check", "review"])
 

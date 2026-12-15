@@ -78,6 +78,10 @@ class AgentEntryTests(unittest.TestCase):
         task = create_from_profile(self.store, "TREE", "app", "작업을 재개", ["검증"])
         result = self.pickup("--goal", task["goal"])
         self.assertEqual(self.pickup("--compact")["guidance"]["action"], "inspect_worktree")
+        prepared = self.pickup("--prepare-only")
+        self.assertEqual(prepared["guidance"]["command"], prepared["related_worktrees"][0]["resume"])
+        self.assertEqual(self.command(*shlex.split(prepared["guidance"]["command"])[3:])["next_action"]["action"],
+                         "prepare_only")
         self.assertEqual(result["registered_tasks"], [])
         self.assertEqual(result["guidance"]["action"], "inspect_worktree")
         row, = result["related_worktrees"]
