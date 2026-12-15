@@ -115,7 +115,8 @@ def parser():
                    help="구버전 일괄 전환에서 제외할 프로필 이름 (여러 번 지정 가능)")
     runners.add_parser("reset", help="내장 기본값 복원 (Claude 구현, Codex 리뷰)")
     commands.add_parser("list", help="등록된 작업 목록")
-    c = commands.add_parser("patterns", help="Claude·Codex 입력 이력의 반복 업무와 세션별 동시 사용 집계")
+    c = commands.add_parser("patterns", help="Claude·Codex 입력 이력의 반복 업무, 명시적 스킬 호출과 세션별 조합 집계",
+                            description="UTC 기준 입력·세션 통계와 허용된 $스킬명·/스킬명 호출을 집계합니다.")
     c.add_argument("--source", action="append", type=Path, help="history.jsonl 경로. 여러 번 지정할 수 있습니다.")
     c.add_argument("--since", type=date.fromisoformat, help="집계 시작일 (UTC, YYYY-MM-DD)")
     c.add_argument("--until", type=date.fromisoformat, help="집계 종료일 (UTC, 해당일 포함)")

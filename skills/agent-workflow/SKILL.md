@@ -102,7 +102,9 @@ See [the operator guide](../../docs/KATAKURI_GOAL.ko.md).
   Use the registered ledger when the user identifies a managed task.
 - For recurring usage analysis, run `agent-workflow patterns`.
   Limit the interval with `--since YYYY-MM-DD --until YYYY-MM-DD`.
-  Use the aggregate counts as evidence. A matched keyword can have several meanings.
+  Use `providers` → `skills` for explicit requests and `skill_pairs_sessions`
+  for co-use. Topic keywords alone cannot establish automatic routing or execution.
+  Report aggregate counts only. Keep prompts, paths and command arguments private.
 - Preserve explicitly requested full transcript exports, established handoff packs, and standardized Obsidian dailywork workflows.
 
 ## Start or resume
