@@ -1,0 +1,4 @@
+interface:
+  display_name: "Agent Workflow"
+  short_description: "공유 작업 장부와 Git 상태를 대조해 작업 재개와 검증을 돕습니다"
+  default_prompt: "$agent-workflow 기존 작업과 Git 상태를 대조해 지금 확인된 내용과 다음 행동을 알려 줘. 재개 준비만 하고 파일 변경과 검사는 보류해 줘."
