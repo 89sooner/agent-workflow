@@ -118,6 +118,13 @@ interface Recommendation {
   unnecessary_review_check_seconds?: number | null;
 }
 interface TaskDetail {
+  report?: {
+    headline: string;
+    details: string[];
+    next: string;
+    history: { role: string; agent: string; model?: string; observed_model?: string }[];
+    next_models: Record<string, string | null>;
+  };
   resume?: string;
   resume_packet?: ResumePacket | null;
   goal_mode?: GoalProgress | null;
@@ -1069,6 +1076,26 @@ function TaskDetails({
           <CopyResume key={data.resume} command={data.resume} />
         )}
       </div>
+      {packet && data.report && (
+        <section className="mg-report" aria-label="작업 요약">
+          <h4>{data.report.headline}</h4>
+          <ul>{data.report.details.map(line => <li key={line}>{line}</li>)}</ul>
+          <p>{data.report.next}</p>
+          {(data.report.history.length > 0 || Object.keys(data.report.next_models).length > 0) && (
+            <details>
+              <summary>모델 사용 기록과 다음 실행 설정</summary>
+              {data.report.history.map((entry, index) => (
+                <p key={index}>{entry.role === "review" ? "리뷰" : "구현"} · {entry.agent}
+                  {" · 요청 모델 "}{entry.model || "CLI 기본값"}
+                  {" · 확인된 모델 "}{entry.observed_model || "미확인"}</p>
+              ))}
+              {Object.entries(data.report.next_models).map(([role, model]) => (
+                <p key={role}>다음 {role === "review" ? "리뷰" : "구현"} 요청 · {model || "CLI 기본값"}</p>
+              ))}
+            </details>
+          )}
+        </section>
+      )}
       {packet ? (
         <ResumeOverview packet={packet} task={t} />
       ) : (

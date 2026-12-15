@@ -157,6 +157,19 @@
   background: var(--surface-active);
   border-left: 3px solid var(--mint);
 }
+.mg-report {
+  margin: 0.85rem 0;
+  padding: 1rem;
+  border-radius: 0.85rem;
+  border: 1px solid var(--line);
+  background: var(--surface-active);
+  line-height: 1.6;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.mg-report h4 { font-size: 1.05rem; }
+.mg-report summary { color: var(--mint); cursor: pointer; }
+.mg-report details p { font-size: 0.875rem; }
 .mg-next h4 { color: var(--mint); }
 .mg-next p { margin: 0; }
 .mg-title > .mg-attention { color: var(--attention); }

@@ -1,7 +1,7 @@
 """CLI providers and the review-only identities that require a fresh run receipt."""
 
 PROVIDERS = ("codex", "claude", "opencode")
-SESSION_PROVIDERS = {"codex-session": "codex", "opencode-session": "opencode"}
+SESSION_PROVIDERS = {"claude-session": "claude", "codex-session": "codex", "opencode-session": "opencode"}
 REVIEWERS = (*PROVIDERS, *SESSION_PROVIDERS)
 REVIEW_OPTIONS = (*REVIEWERS, "none")
 

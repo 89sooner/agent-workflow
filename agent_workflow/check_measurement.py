@@ -265,9 +265,11 @@ def _classify_plan(commands, trials):
     return drift
 
 
-def measure(home, profile, base, candidate, criteria, *, provider="codex", reviewer="claude", timeout=90, check_timeout=30):
+def measure(home, profile, base, candidate, criteria, *, provider="codex", reviewer="claude", timeout=90, check_timeout=30,
+            primary_model=None, review_model=None):
     """Ask both providers once; execute each distinct ordered plan on fresh checkouts."""
-    if provider == reviewer or provider not in PROVIDERS or reviewer not in PROVIDERS:
+    pair = provider == reviewer == "opencode" and primary_model and review_model and primary_model != review_model
+    if (provider == reviewer and not pair) or provider not in PROVIDERS or reviewer not in PROVIDERS:
         raise WorkflowError("비교할 서로 다른 추천 공급자 둘을 지정하세요.")
     if type(check_timeout) is not int or not 1 <= check_timeout <= 86400:
         raise WorkflowError("검사 제한 시간은 1~86400초입니다.")
@@ -284,7 +286,8 @@ def measure(home, profile, base, candidate, criteria, *, provider="codex", revie
         raise WorkflowError("보조 모델 효과를 측정할 등록 검사 묶음이 필요합니다.")
     window_limit(config)
     recommendation = check_advisor.recommend(home, profile, criteria, base=base, candidate=candidate,
-                                             provider=provider, reviewer=reviewer, timeout=timeout, measure_calls=True)
+                                             provider=provider, reviewer=reviewer, timeout=timeout, measure_calls=True,
+                                             primary_model=primary_model, review_model=review_model)
     if recommendation["profile_digest"] != record["digest"]:
         raise WorkflowError("측정 도중 프로필이 변경됐습니다. 새 설정으로 다시 실행하세요.")
 

@@ -51,6 +51,7 @@ def create_from_profile(store, task_id, name, goal, criteria, refs=(), checks=()
     isolated = cfg["workspace"]["isolate"] if isolate is None else isolate
     owner, reviewer = runner_defaults.profile_roles(record, owner, reviewer)
     execution = runner_defaults.reroute(store, cfg["execution"], cfg, owner, reviewer)
+    runner_defaults.check_task(store, {"owner": owner, "reviewer": reviewer, "execution": execution})
     if not goal.strip() or not criteria:
         raise WorkflowError("목표와 완료 조건이 필요합니다.")
     project = original

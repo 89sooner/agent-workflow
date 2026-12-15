@@ -371,6 +371,8 @@ try {
   await page.locator('#runner-settings summary').click();
   await $('runner-default').selectOption('opencode');
   await $('runner-model').fill('office/default');
+  await $('runner-fallback').fill('office/backup');
+  await $('runner-review').fill('office/review');
   await page.getByLabel('구버전 프로필 2개도 전역 설정 사용').check();
   await page.getByLabel('legacy-keep', {exact:true}).uncheck();
   await screenshot('react-global-runner');
@@ -396,12 +398,15 @@ try {
   const oc = (await clickPost('작업 등록','/api/tasks')).task;
   assert.equal(oc.owner, 'opencode');
   assert.equal(oc.reviewer, 'opencode-session');
-  assert.deepEqual(oc.execution.models,{implement:'office/default',review:'office/default'});
+  assert.deepEqual(oc.execution.models,{implement:'office/default',review:'office/review'});
+  assert.deepEqual(oc.execution.fallback_models,{implement:['office/backup'],review:['office/backup']});
   assert.equal(requests.filter(r=>r.path==='/api/tasks').at(-1).data.owner,undefined);
   await openManagement();
   await clickPost('워크플로 실행','/api/queue');
   await until(async()=>(await task('UI-OC')).task.status==='completed','OpenCode job completes');
   const ocTask = (await task('UI-OC')).task;
+  await page.getByRole('region', {name:'작업 요약', exact:true}).getByText('로컬 작업을 마쳤어요.').waitFor();
+  assert.ok((await task('UI-OC')).report.details.some(x => x.startsWith('독립 리뷰를 통과했어요.')));
   assert.equal(ocTask.native_review_receipt.provider, 'opencode');
   assert.equal(ocTask.verification.passed, true);
   assert.deepEqual(ocTask.usage.observations.map(o=>o.native_session_id), ['ses_owner','ses_review']);

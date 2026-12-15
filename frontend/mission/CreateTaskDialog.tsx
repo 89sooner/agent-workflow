@@ -29,6 +29,9 @@ type Defaults = {
   configured: boolean;
   owner: string;
   model: string | null;
+  review_model?: string | null;
+  fallback_model?: string | null;
+  allowed_models?: string[];
   legacy_candidates: string[];
 };
 type Settings = { profiles: Profile[]; runner_defaults: Defaults };
@@ -70,6 +73,8 @@ function RunnerSettings({ defaults, token, disabled, onBusy, onSaved }: {
 }) {
   const [owner, setOwner] = useState(defaults.owner);
   const [model, setModel] = useState(defaults.model ?? "");
+  const [reviewModel, setReviewModel] = useState(defaults.review_model ?? "");
+  const [alternate, setAlternate] = useState(defaults.fallback_model ?? "");
   const [adopt, setAdopt] = useState(false);
   const [keep, setKeep] = useState<string[]>([]);
   const [error, setError] = useState("");
@@ -90,6 +95,9 @@ function RunnerSettings({ defaults, token, disabled, onBusy, onSaved }: {
         reset ? { reset: true } : {
           owner,
           model: model.trim() || null,
+          ...(owner === "opencode" ? {
+            review_model: reviewModel.trim() || null, fallback_model: alternate.trim() || null,
+          } : {}),
           ...(adopt ? { legacy_profiles: defaults.legacy_candidates, keep_profiles: keep } : {}),
         },
         token,
@@ -99,9 +107,11 @@ function RunnerSettings({ defaults, token, disabled, onBusy, onSaved }: {
       onSaved(result);
       setOwner(result.runner_defaults.owner);
       setModel(result.runner_defaults.model ?? "");
+      setReviewModel(result.runner_defaults.review_model ?? "");
+      setAlternate(result.runner_defaults.fallback_model ?? "");
       setAdopt(false);
       setKeep([]);
-      setMessage(`저장했습니다. 프로젝트 설정 ${result.updated_profiles.length}개가 변경됐습니다.`);
+      setMessage(`저장했어요. 프로젝트 설정 ${result.updated_profiles.length}개를 업데이트했어요.`);
     } catch (e) {
       if (!request.signal.aborted) setError(explain(e));
     } finally {
@@ -132,6 +142,20 @@ function RunnerSettings({ defaults, token, disabled, onBusy, onSaved }: {
             }} placeholder={owner === "opencode" ? "provider/model" : "CLI 기본 모델"} />
           </label>
         </div>
+        {owner === "opencode" && (
+          <div className="create-name-pair">
+            <label>리뷰 모델 <small>선택</small>
+              <input id="runner-review" value={reviewModel} maxLength={160} placeholder="비우면 기본 모델을 써요"
+                onChange={e => { setReviewModel(e.target.value); setMessage(""); }} />
+            </label>
+            <label>대체 모델 <small>선택</small>
+              <input id="runner-fallback" value={alternate} maxLength={160} placeholder="일시적인 서버 오류에만 사용해요"
+                onChange={e => { setAlternate(e.target.value); setMessage(""); }} />
+            </label>
+          </div>
+        )}
+        {!!defaults.allowed_models?.length &&
+          <p>이 원장은 OpenCode 전용이에요. 허용 모델은 {defaults.allowed_models.join(", ")}예요. 독립 리뷰가 필요하고 자동 병합과 배포는 꺼져 있어요.</p>}
         <small>기본 리뷰는 {owner === "claude" ? "Codex" : runnerNames[owner] + "의 별도 세션"}에서 실행합니다.</small>
         {defaults.legacy_candidates.length > 0 && (
           <div>
@@ -733,6 +757,7 @@ function CreateForm({
                   <option value="claude" disabled={owner === "claude"}>Claude Code</option>
                   <option value="codex" disabled={owner === "codex"}>Codex</option>
                   <option value="opencode" disabled={owner === "opencode"}>OpenCode</option>
+                  <option value="claude-session">Claude Code · 별도 세션</option>
                   <option value="codex-session">Codex · 별도 세션</option>
                   <option value="opencode-session">OpenCode · 별도 세션</option>
                   {selected.config.reviewer === "none" && <option value="none">리뷰 없음</option>}

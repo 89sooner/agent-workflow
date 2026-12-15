@@ -439,20 +439,19 @@ def reconcile_check_receipt(task, current, refs, key):
             item.pop("parked_by", None)
 
 
-def plan_goal(store, task, timeout, fd, current, refs):
-    from .runner import invoke
+def plan_goal(store, task, timeout, fd, current, refs, budget):
+    from .runner import invoke_with_recovery
 
     g = contract(task)
     g["phase"] = "planning"
-    model_budget(task)
-    plan = invoke(
+    plan = invoke_with_recovery(
         store,
         task,
         task["owner"],
         "implement",
         timeout,
         fd,
-        model=task["execution"]["models"].get("implement"),
+        budget=budget,
     )
     if (
         snapshot(task["project"])["fingerprint"] != current["fingerprint"]
@@ -469,14 +468,13 @@ def plan_goal(store, task, timeout, fd, current, refs):
     save_goal(store, task, "plan_created", {"criteria": task["criteria"]})
 
 
-def advance_criterion(store, task, timeout, fd, key, *, inspect_partial=False):
-    from .runner import invoke
+def advance_criterion(store, task, timeout, fd, key, budget, *, inspect_partial=False):
+    from .runner import invoke_with_recovery
 
     g = contract(task)
     items = g["items"]
     g["phase"] = "working"
-    model_budget(task)
-    step = invoke(
+    step = invoke_with_recovery(
         store,
         task,
         task["owner"],
@@ -484,9 +482,11 @@ def advance_criterion(store, task, timeout, fd, key, *, inspect_partial=False):
         timeout,
         fd,
         feedback=g.get("feedback"),
-        model=task["execution"]["models"].get("implement"),
+        budget=budget,
         inspect_partial=inspect_partial,
     )
+    if step is None:
+        return
     scope_check(task)
     item = items[step["criterion"] - 1]
     after = goal_input_key(task, snapshot(task["project"]), reference_fingerprint(task))
@@ -516,9 +516,8 @@ def advance_criterion(store, task, timeout, fd, key, *, inspect_partial=False):
     save_goal(store, task, "step", step)
 
 
-def run(store, ident, timeout):
-    from .runner import invoke, record_review, run_checks
-    from .recovery import AgentFailure, record_failure
+def run(store, ident, timeout, *, recoveries=None):
+    from .runner import invoke_with_recovery, record_review, run_checks
     from .scheduling import prepare_dependencies
 
     task = store.get(ident)
@@ -527,6 +526,10 @@ def run(store, ident, timeout):
         fd = (tree, lease)
         task = store.get(ident)
         g = contract(task)
+        limit = task["execution"].get("recoveries", 0) if recoveries is None else recoveries
+        if type(limit) is not int or not 0 <= limit <= 3:
+            raise WorkflowError("복구 횟수는 0~3회로 설정해 주세요.")
+        attempts = {"used": 0, "limit": limit}
         if task["status"] == "completed":
             raise WorkflowError("이미 완료한 목표입니다. status에서 근거를 확인하세요.")
         if task.get("release") or task["reviewer"] == "none":
@@ -534,7 +537,9 @@ def run(store, ident, timeout):
         try:
             if kind(task) == "project":
                 check_checkout(Path(task["project"]), task["project_config"], "project")
+            from .runner_defaults import check_task
             ensure_not_held(store, task)
+            check_task(store, task)
             reconcile_pending(store, task)
             prepare_dependencies(store, task)
             preflight(store, task)
@@ -567,7 +572,7 @@ def run(store, ident, timeout):
                     g["phase"] = "waiting"
                     raise WaitingForInput("외부 근거 대기. status에서 조건별 재개 요건을 확인하세요.")
                 if g["needs_plan"]:
-                    plan_goal(store, task, timeout, fd, current, refs)
+                    plan_goal(store, task, timeout, fd, current, refs, attempts)
                     continue
                 if pending:
                     partial = local_recovery.owner_delta(task, current)
@@ -580,7 +585,7 @@ def run(store, ident, timeout):
                         store.save(task, "partial_implementation_recovered",
                                    {"criterion": pending[0]["id"], "fingerprint": current["fingerprint"]})
                     else:
-                        advance_criterion(store, task, timeout, fd, key, inspect_partial=partial)
+                        advance_criterion(store, task, timeout, fd, key, attempts, inspect_partial=partial)
                     continue
                 if (task.get("project_config") or {}).get("documents"):
                     from .closure import sync_documents
@@ -643,8 +648,7 @@ def run(store, ident, timeout):
                     and prior.get("reviewer") == task["reviewer"]
                     and references_current(task, prior, refs)
                 ):
-                    model_budget(task)
-                    answer = invoke(
+                    answer = invoke_with_recovery(
                         store,
                         task,
                         task["reviewer"],
@@ -652,7 +656,7 @@ def run(store, ident, timeout):
                         timeout,
                         fd,
                         feedback={"goal_criteria": status(task)["criteria"]},
-                        model=task["execution"]["models"].get("review"),
+                        budget=attempts,
                     )
                     record_review(store, task, answer, current["fingerprint"], task["reviewer"], refs)
                     if answer["outcome"] != "pass":
@@ -672,8 +676,6 @@ def run(store, ident, timeout):
                 g["phase"] = "complete"
                 return complete(store, task)
         except (WorkflowError, OSError, KeyboardInterrupt) as exc:
-            if isinstance(exc, AgentFailure):
-                record_failure(store, task, exc, "review" if g["phase"] == "reviewing" else "implement")
             task.update(status="blocked", blocker=str(exc) or "사용자 중단")
             if g["phase"] != "waiting":
                 g["phase"] = "stopped"

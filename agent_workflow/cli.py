@@ -92,16 +92,23 @@ def doctor():
 
 def parser():
     p = argparse.ArgumentParser(description="Codex/Claude/OpenCode 공용 로컬 작업·검증·인계 도구")
+    p.add_argument("--json", action="store_true", dest="machine_output", help="터미널에서도 자동화용 JSON 결과 유지")
     p.add_argument("--version", action="version", version=__version__)
     p.add_argument("--home", help="상태 저장 경로 (기본 ~/.local/state/agent-workflow)")
     commands = p.add_subparsers(dest="command", required=True)
-    commands.add_parser("doctor", help="설치된 도구 확인; 모델 호출 없음")
+    c = commands.add_parser("doctor", help="기본 점검과 선택한 모델 호출 시험")
+    c.add_argument("--task", help="등록한 작업의 실행기·검사·권한 설정 확인")
+    c.add_argument("--probe", action="store_true", help="프로젝트 내용 없이 지정한 OpenCode 모델마다 한 번 호출 (사용량 발생)")
     c = commands.add_parser("runner", help="현재 원장 전체의 새 작업에 적용할 기본 실행기")
     runners = c.add_subparsers(dest="operation", required=True)
     runners.add_parser("show", help="기본 실행기와 구버전 프로필 전환 후보 조회")
     r = runners.add_parser("set", help="기본 실행기 지정. 프로젝트에서 지정한 값이 우선합니다.")
     r.add_argument("owner", choices=PROVIDERS)
     r.add_argument("--model", help="이 실행기의 기본 모델 (OpenCode는 provider/model)")
+    r.add_argument("--review-model", help="OpenCode 리뷰 모델 (생략 시 기본 모델)")
+    r.add_argument("--fallback-model", help="일시적인 서버 오류에 사용할 OpenCode 모델")
+    r.add_argument("--restrict", action="store_true", help="이 원장의 모델 호출을 지정한 OpenCode 모델로 제한하고 독립 리뷰 필수로 설정")
+    runners.add_parser("unrestrict", help="이 원장의 OpenCode 전용 제한 해제")
     r.add_argument("--adopt-legacy-defaults", action="store_true",
                    help="runner show의 legacy_candidates를 모두 기본 실행기 설정에 연결")
     r.add_argument("--keep-profile", action="append", default=[], metavar="NAME",
@@ -175,9 +182,11 @@ def parser():
         c.add_argument("--candidate", required=True, help="측정할 변경의 로컬 Git 리비전")
         c.add_argument("--criterion", action="append", required=True)
         c.add_argument("--reviewer", choices=PROVIDERS, default="claude")
+        c.add_argument("--model", help="OpenCode 측정 모델 ID")
         c.add_argument("--timeout", type=int, default=90, help="모델 호출당 제한 시간(초)")
         if command == "measure-checks":
             c.add_argument("--provider", choices=PROVIDERS, default="codex")
+            c.add_argument("--review-model", help="측정에 사용할 두 번째 OpenCode 모델 ID")
             c.add_argument("--check-timeout", type=int, default=30, help="검사 명령당 제한 시간(초)")
         else:
             c.add_argument("--implementation-report", required=True, help="보고 공개 조건에서만 모델에 제공할 문구")
@@ -276,7 +285,7 @@ def parser():
     c.add_argument("--reviewer", choices=REVIEW_OPTIONS)
     c.add_argument("--scope", default="지정 목표의 로컬 구현·검증. 커밋·푸시·병합·배포 제외.")
     c = commands.add_parser("profile", help="프로젝트 실행 설정 저장·조회")
-    c.add_argument("operation", choices=["save", "show", "list", "checks"])
+    c.add_argument("operation", choices=["save", "show", "list", "checks", "suggest"])
     c.add_argument("--check-group", action="append", default=[], metavar="GROUP",
                    help="profile checks에서 미리 볼 검사 묶음")
     c.add_argument("name", nargs="?")
@@ -312,6 +321,9 @@ def parser():
     c = commands.add_parser("check-add", help="사용자가 승인한 검사 명령 추가; 기존 증거 무효화")
     c.add_argument("id")
     c.add_argument("argv", help="예: 'python3 -m unittest discover -s tests'")
+    c = commands.add_parser("report", help="현재 검사와 리뷰 근거로 읽기 쉬운 작업 보고서 보기")
+    c.add_argument("id")
+    c.add_argument("--json", action="store_true", help="구조화된 보고서 출력")
     c = commands.add_parser("brief", help="현재 상태에서 실행/리뷰 입력 생성; 모델 호출 없음")
     c.add_argument("id")
     c.add_argument("--role", choices=["implement", "review"], default="implement")
@@ -456,7 +468,7 @@ def dispatch(args):
         from .check_measurement import measure
         return measure(args.home, args.profile, args.base, args.candidate, args.criterion,
                        provider=args.provider, reviewer=args.reviewer, timeout=args.timeout,
-                       check_timeout=args.check_timeout)
+                       check_timeout=args.check_timeout, primary_model=args.model, review_model=args.review_model)
     if args.command == "measure-review":
         from .review_measurement import measure
         defect = None
@@ -473,13 +485,16 @@ def dispatch(args):
                 raise WorkflowError("채점 규칙에는 결함을 설명하는 JSON 객체가 필요합니다.")
         return measure(args.home, args.profile, args.base, args.candidate, args.criterion,
                        reviewer=args.reviewer, implementation_report=args.implementation_report,
-                       expected_defect=defect, timeout=args.timeout, blind_first=not args.report_first)
+                       expected_defect=defect, timeout=args.timeout, blind_first=not args.report_first, model=args.model)
     if args.command == "release-status":
         from .release_status import status
         return status(args.home, args.id)
     if args.command == "create" and (args.check_group is not None or args.recommendation) and not args.profile:
         raise WorkflowError("검사 묶음과 추천 ID를 사용하려면 --profile이 필요합니다.")
     if args.command == "profile":
+        if args.operation == "suggest":
+            from .readiness import suggest
+            return suggest(args.name or ".")
         if args.operation == "checks":
             from . import profiles
             if not args.name:
@@ -522,7 +537,10 @@ def dispatch(args):
             raise WorkflowError("브라우저 수용 검사 실패")
         return {"passed": True, "evidence": os.environ.get("WORKFLOW_EVIDENCE_DIR")}
     if args.command == "doctor":
-        return doctor()
+        if not args.task and not args.probe:
+            return doctor()
+        from .readiness import assess
+        return assess(args.home, doctor(), args.task, args.probe)
     if args.command == "result-schema":
         return RESULT_SCHEMA
     if args.command == "opencode":
@@ -564,7 +582,7 @@ def dispatch(args):
         from .connections import state_home
         serve(state_home(args.home), args.port, read_only=True)
         return {"stopped": True}
-    lookup = args.command in ("show", "resume-view", "brief", "list") or (
+    lookup = args.command in ("report", "show", "resume-view", "brief", "list") or (
         args.command == "profile" and args.operation in ("list", "show"))
     if args.command == "list" or (args.command == "profile" and args.operation == "list"):
         from .connections import state_home
@@ -575,7 +593,10 @@ def dispatch(args):
         if args.command == "runner":
             if args.operation == "reset":
                 return runner_defaults.update(store)
-            return runner_defaults.update(store, args.owner, model=args.model,
+            if args.operation == "unrestrict":
+                return runner_defaults.unrestrict(store)
+            return runner_defaults.update(store, args.owner, model=args.model, restrict=args.restrict,
+                                          fallback_model=args.fallback_model, review_model=args.review_model,
                                           adopt_legacy=args.adopt_legacy_defaults, keep_profiles=args.keep_profile)
         if args.command == "batch":
             from . import scheduling
@@ -694,6 +715,10 @@ def dispatch(args):
                     return {"task": task, "closure": finalize(store, task)}
             finally:
                 export_handoff(store, store.get(args.id))
+        if args.command == "report":
+            from .report import build, render
+            summary = build(task, observe(task, store.home))
+            return summary if args.json or args.machine_output else render(summary)
         if args.command in ("show", "resume-view"):
             view = observe(task, store.home)
             if args.command == "resume-view":
@@ -715,14 +740,16 @@ def dispatch(args):
             if args.dry_run:
                 from .profiles import execution_config
                 policy = execution_config(task.get("execution"))
+                preview = {"owner": task["owner"], "reviewer": task["reviewer"],
+                           "next_models": runner_defaults.next_models(task), "execution": policy}
                 if goal_policy.state(task):
                     from .goals import status
-                    return {**status(task), "checks": task["checks"], "dry_run": True}
+                    return {**status(task), **preview, "checks": task["checks"], "dry_run": True}
                 recoveries = args.recoveries if args.recoveries is not None else task.get("execution", {}).get("recoveries", 0)
                 max_calls = min(max(0, policy["max_agent_calls"] - (task.get("usage") or {}).get("agent_calls", 0)),
                                 (1 if task["reviewer"] == "none" else 2) * (args.repairs + 1) + recoveries)
-                return {"task": task["id"], "owner": task["owner"], "reviewer": task["reviewer"],
-                        "checks": task["checks"], "max_agent_calls": max_calls, "execution": policy, "usage": task.get("usage"),
+                return {"task": task["id"], **preview,
+                        "checks": task["checks"], "max_agent_calls": max_calls, "usage": task.get("usage"),
                         "timeout_per_process": args.timeout, "project": task["project"],
                         "recoveries": args.recoveries if args.recoveries is not None else task.get("execution", {}).get("recoveries", 0),
                         "release": task.get("release"),
@@ -773,6 +800,7 @@ def dispatch(args):
                 task["execution"] = runner_defaults.reroute(store, task.get("execution", {}), task,
                                                             args.owner, args.reviewer)
                 task.update(owner=args.owner, reviewer=args.reviewer, review=None, native_review_receipt=None, status="ready")
+                runner_defaults.check_task(store, task)
                 store.save(task, "assigned")
             elif args.command == "check":
                 from .policy import reservation
@@ -795,6 +823,21 @@ def dispatch(args):
         store.close()
 
 
+def _terminal_report(args):
+    if (args.machine_output or not sys.stdout.isatty() or not getattr(args, "id", None) or getattr(args, "dry_run", False)
+            or not (args.command in ("run", "pipeline", "finish", "check", "release")
+                    or (args.command in ("goal", "katakuri-goal") and args.operation == "run"))):
+        return None
+    from contextlib import closing
+    from .report import build, render
+    try:
+        with closing(Store(args.home, read_only=True)) as store:
+            task = store.get(args.id)
+            return render(build(task, observe(task, store.home)))
+    except (WorkflowError, OSError, ValueError):
+        return None
+
+
 def main():
     os.umask(0o077)
     def interrupted(signum, frame):
@@ -803,12 +846,17 @@ def main():
     args = parser().parse_args()
     try:
         result = dispatch(args)
-        print(result if isinstance(result, str) else encode(result))
+        human = _terminal_report(args)
+        print(human if human else result if isinstance(result, str) else encode(result))
+        if args.command == "doctor" and result.get("issues"):
+            raise SystemExit(2)
         if args.command == "recommend-checks" and result["status"] == "review_incomplete":
             raise SystemExit(3)
         if args.command in ("measure-checks", "measure-review") and result["status"] != "complete":
             raise SystemExit(3)
     except (WorkflowError, OSError, ValueError, subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
+        if (human := _terminal_report(args)):
+            print(human, file=sys.stderr)
         print(f"agent-workflow: {exc}", file=sys.stderr)
         raise SystemExit(WaitingForInput.exit_code if isinstance(exc, WaitingForInput) else 2) from exc
 

@@ -285,6 +285,9 @@ def save(store, name, config):
         execution = cfg["execution"]
         pinned.extend("models." + key for key in execution["models"])
         execution["models"] = runner_defaults.models(defaults, cfg["owner"], cfg["reviewer"], execution["models"])
+        pinned.extend("fallback_models." + key for key in execution["fallback_models"])
+        execution["fallback_models"] = runner_defaults.fallbacks(defaults, cfg["owner"], cfg["reviewer"],
+                                                                   execution["fallback_models"], execution["models"])
         return write_record(store, name, cfg, pinned)
 
 
