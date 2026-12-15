@@ -76,8 +76,8 @@ agent-workflow pickup
 
 Git 저장소 또는 하위 디렉터리에서 실행한다. 다른 위치에 있으면 두 명령에 `--project /경로/저장소`를 붙인다. 공용 스킬을 사용하는 세션에서는 “세션 마감하고 다음 작업을 남겨줘”, “지난 작업 이어서 진행해”로 요청할 수 있다.
 
-- **마감**은 작업 트리와 브랜치별로 요약, 다음 행동, 당시 HEAD와 변경 경로를 담은 작업일지와 재개 메모를 저장한다. 반환된 `worklog`, `resume`은 실제 파일 경로다. 같은 상태·문구로 바로 재시도하면 기존 메모를 재사용한다.
-- **외부 일지 사본**은 `close-session`에 `--worklog-dir`과 기존 폴더를 지정하면 된다. 대상 파일시스템은 하드 링크를 지원해야 한다. 사용자 편집과 충돌하면 기존 사본을 보존한다. 내보내기 실패 시 오류에 표시된 로컬 일지가 복구 지점이다.
+- **마감**은 작업 트리와 브랜치별로 요약, 다음 행동, 당시 HEAD와 변경 경로를 저장한다. `worklog`는 세션 메모(`현황.md`), `resume`은 재개 메모(`재개용.md`)의 경로다. 같은 상태·문구로 바로 재시도하면 기존 메모를 재사용한다.
+- **외부 메모 사본**은 `close-session`에 `--worklog-dir`과 기존 폴더를 지정하면 된다. 대상 파일시스템은 하드 링크를 지원해야 한다. 사용자 편집과 충돌하면 기존 사본을 보존한다. 내보내기 실패 시 오류에 표시된 로컬 메모에서 복구한다.
 - **재개**는 마지막 메모의 존재 여부 `found`, 현재 Git 상태, 기존 `agent-context` 인계 색인·요약·할 일 문서, 최근 등록 작업을 보여준다. 메모의 경로 상태 비교는 이름과 Git 상태 코드를 사용한다. 내용 차이는 `git diff`로 읽는다. 이에 비해 등록 작업의 검사 증거는 파일 내용과 참조 문서도 비교한다. [검증 결과 해석](#execution)
 - 이 경량 메모에는 직접 입력한 요약과 다음 행동이 들어간다. 호스트의 전체 대화 내보내기나 기존 프로젝트의 인계 패키지가 필요한 경우 해당 도구의 절차도 사용한다.
 
@@ -130,7 +130,7 @@ agent-workflow --home /path/to/ledger resume-view TASK-ID
 agent-workflow --home /path/to/ledger show TASK-ID
 ```
 
-`resume-view`는 관제실과 같은 JSON을 반환한다. `valid_evidence[].source`는 `show`의 `task` 안에 있는
+기본 `resume-view`는 관제실과 같은 JSON을 반환한다. `valid_evidence[].source`는 `show`의 `task` 안에 있는
 원본 위치다. 예를 들어 `/verification/results/0`은 해당 작업의 첫 검사 실행이다. 코드·참조·검사 입력이
 달라진 성공 기록은 원장 이력에 남고, 재개 정보에는 다시 확인할 조건이 표시된다. PR·배포 근거에는 확인 당시의
 리비전이 표시된다. `brief ID`와 자동 실행기의 모델 입력에도 같은 재개 정보가 들어간다.
@@ -139,7 +139,35 @@ agent-workflow --home /path/to/ledger show TASK-ID
 `resume-view`를 다시 조회한다. 등록 작업의 현재 다음 행동은 패킷의 `next_action`에 있고,
 `close-session`으로 작성한 메모의 `next_action`은 작성 당시 제안이다.
 
-### 재개와 마감의 소요 시간
+### 재개 준비와 작업일지 대조
+
+사용자가 준비만 요청하면 첫 명령으로 후보를 찾고, 목표·원장·작업 트리가 일치할 때 반환된 조회 명령을 쓴다.
+이미 원장과 ID를 안다면 두 번째 예시처럼 정식 작업일지 한 파일을 함께 대조할 수 있다.
+
+```bash
+agent-workflow pickup --prepare-only
+agent-workflow --home /path/to/ledger resume-view WP-001 --prepare-only --worklog /path/to/worklog.md
+```
+
+`pickup --prepare-only`는 `--compact`를 포함한다. `--classic`, `--measure`와 함께 쓸 수 없다.
+후속 `resume-view`도 `prepare_only`를 첫 행동으로 표시한다. 현재 상태와 보류한 `ledger_next_action`을
+보고하고 등록·수정·검사·내보내기를 시작하지 않는다. 일반 재개에서 일지만 대조하려면 `--prepare-only`를 뺀다.
+
+등록한 작업은 `handoff ID`가 로컬 `handoff/worklog.md` 초안을 만든다. 외부 저장을 명시적으로 설정한 경우에만
+`finalize ID` 등 마감 절차가 `exports.directory`에 날짜와 ID를 붙여 내보낸다. 사용자가 편집한 파일은 보존한다.
+일지에는 `task_id`, 원장까지 식별하는 `task_key`, 상태와 `next_action`이 들어간다. `verification_status`는
+현재 근거가 있는 `passed`·`failed` 또는 검사 기록이 없는 `not_run`이다. 과거 검사만 남으면 이 필드를 생략한다.
+
+| `worklog_comparison.status` | 해석과 첫 행동 |
+|---|---|
+| `match` | 생성한 재개 필드가 일치한다. 현재 패킷과 사용자가 승인한 범위에서 다음 행동을 판단한다. |
+| `changed` | `different_fields`와 `current`를 확인한다. 원장 근거와 차이를 알리고 해소할 때까지 실행을 보류한다. |
+| `unknown` | 이전 형식, 세션 메모, 읽을 수 없는 파일 등이다. 원장의 작업과 원본 자료부터 확인한다. |
+
+`--worklog`는 지정한 일반 파일의 첫 64 KiB 이내에 있는 생성 형식의 헤더만 대조한다. 본문 수정 여부와
+검사 성공을 보증하지 않는다. 일지 내용은 원장의 증거나 실행 권한으로 사용하지 않는다. [중단 상황별 예시](USE_CASES.ko.md#resume-actions)
+
+### 첫 행동 정확도와 재개·마감 시간
 
 기존 형식을 비교하려면 `pickup --classic --measure`, 새 형식은 `pickup --measure`로 시작한다.
 올바른 첫 행동을 시작할 때 `resume-time finish --wrong-picks N --reexplanations N`으로 횟수를 저장한다.
@@ -147,6 +175,9 @@ agent-workflow --home /path/to/ledger show TASK-ID
 `--no-stale-evidence`를 붙인다. 생략한 값은 미보고로 남는다. `resume-time report`의
 `pickup_variants`에서 각 방식의 완료 표본 수, 중앙값, 잘못 고른 작업, 재설명, 오래된 근거 사용 건수와
 해당 질문에 답한 수를 확인한다. 이 타이머는 사용자가 행동 시작을 확인하는 방식이다.
+처음 선택한 행동에 대한 평가가 있으면 `finish`에 `--first-action correct` 또는 `--first-action incorrect`를 붙인다.
+`first_action_accuracy`는 정답 수(`first_action_correct`)를 응답 수(`first_action_reported`)로 나눈 값이다.
+기존 기록과 미응답은 분모에서 제외하며 응답이 없으면 `null`이다. 재개 시간이나 재설명 횟수로 정답을 추정하지 않는다.
 별도로 모델이 선택한 동작을 실제로 실행해 측정한 결과도 있다. [같은 중단 상태 6쌍의 비교](../pilots/p1-handoff/README.md)
 
 평소 방식으로 재개할 때는 `resume-time start`, 메모와 검사 근거를 읽을 때는 `pickup --measure`를 맨 먼저 실행한다. 후자는 조회가 시작된 시각과 표시한 작업 트리·브랜치, HEAD, 변경 상태 지문, 메모 번호 및 등록 작업 식별자를 연결한다. 같은 인계 근거로 반복 실행하면 진행 중인 측정 ID와 원래 시작 시각을 반환한다. 일반 `pickup`은 측정을 시작하지 않는다.

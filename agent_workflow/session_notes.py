@@ -147,7 +147,7 @@ def _read(folder):
 
 def _markdown(note, resume):
     git = note["git"]
-    title = "세션 재개" if resume else "세션 작업일지"
+    title = "세션 재개" if resume else "세션 메모"
     lines = ["# " + title, "", note["created_at"], ""]
     sections = [("작업 요약", note["summary"]), ("다음 작업", note["next_action"])]
     if resume:
@@ -197,7 +197,7 @@ def _export(note, worklog_dir):
                             or existing.read(len(contents) + 1) != contents):
                         raise WorkflowError(f"대상에 다른 내용이 있습니다. {path}")
     except (OSError, RuntimeError, WorkflowError) as exc:
-        raise WorkflowError(f"작업일지 내보내기 실패. 로컬 작업일지 {note['worklog']}\n{exc}") from exc
+        raise WorkflowError(f"세션 메모 내보내기 실패. 로컬 세션 메모 {note['worklog']}\n{exc}") from exc
     return {**note, "exported_worklog": str(path)}
 
 
@@ -478,9 +478,10 @@ def _guidance(result, goal):
     return {"action": "no_match"}
 
 
-def pickup(home, project, *, measure=False, classic=False, goal=None, compact=False):
+def pickup(home, project, *, measure=False, classic=False, goal=None, compact=False, prepare_only=False):
+    compact = compact or prepare_only
     if compact and (classic or measure):
-        raise WorkflowError("--compact는 후보만 조회합니다. 측정하거나 기존 형식을 보려면 이 옵션을 빼세요.")
+        raise WorkflowError("--compact와 --prepare-only는 후보만 조회합니다. --measure 또는 --classic과 함께 쓸 수 없습니다.")
     if goal is not None and (classic or not goal.strip()):
         raise WorkflowError("--goal에는 목표 원문이 필요하며 --classic과 함께 사용할 수 없습니다.")
     started = resume_metrics.wall_ms() if measure else None
@@ -504,6 +505,10 @@ def pickup(home, project, *, measure=False, classic=False, goal=None, compact=Fa
         note = _read(latest)
         result.update(note, found=True, head_changed=note["git"]["head"] != current["head"],
                       dirty_paths_changed=note["git"]["dirty_digest"] != current["dirty_digest"])
+    if prepare_only:
+        result["prepare_only"] = True
+        for row in result["registered_tasks"] + result["related_worktrees"]:
+            row["resume"] += " --prepare-only"
     if not classic:
         result = {"guidance": _guidance(result, goal), **result}
     if measure:

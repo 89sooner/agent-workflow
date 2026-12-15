@@ -195,17 +195,20 @@ def parser():
             truth = c.add_mutually_exclusive_group(required=True)
             truth.add_argument("--clean", action="store_true", help="독립적으로 정상임을 확인한 대조 변경")
             truth.add_argument("--expected-defect", type=Path, help="모델에 보내지 않는 알려진 결함 채점 규칙 JSON")
-    c = commands.add_parser("close-session", help="작업 ID 없이 현재 Git 상태, 작업일지와 다음 행동 저장")
+    c = commands.add_parser("close-session", help="작업 ID 없이 Git 상태와 다음 행동을 세션 메모로 저장")
     c.add_argument("--project", default=".")
     c.add_argument("--summary", required=True, help="이번 세션에서 수행한 작업과 확인 결과")
     c.add_argument("--next", dest="next_action", required=True, help="다음 세션이 이어받을 행동")
-    c.add_argument("--worklog-dir", type=Path, help="작업일지를 함께 저장할 기존 폴더")
+    c.add_argument("--worklog-dir", type=Path, help="세션 메모 사본을 저장할 기존 폴더")
     c = commands.add_parser("resume-view", help="선택한 원장에서 현재 목표·남은 조건·검증 근거·다음 행동 조회")
     c.add_argument("id")
+    c.add_argument("--prepare-only", action="store_true", help="재개 준비만 안내하고 실행은 보류")
+    c.add_argument("--worklog", type=Path, help="지정한 정식 작업일지의 재개 필드를 현재 근거와 대조")
     c = commands.add_parser("pickup", help="현재 브랜치의 마지막 인계 및 저장 후 Git 상태 변화 확인")
     c.add_argument("--project", default=".")
     c.add_argument("--goal", help="목표 원문이 일치하는 작업만 조회합니다. 격리된 작업 폴더도 별도로 찾습니다.")
     c.add_argument("--compact", action="store_true", help="코드 지문 계산 없이 작업 후보와 조회 명령만 표시")
+    c.add_argument("--prepare-only", action="store_true", help="후보만 조회하고 후속 조회에도 준비 전용 모드 적용")
     c.add_argument("--classic", action="store_true", help="기존 체크포인트 형식으로 조회")
     c.add_argument("--measure", action="store_true", help="이 재개의 첫 작업 시작까지 측정")
     c = commands.add_parser("resume-time", help="현재 작업 트리·브랜치의 재개 및 마감 시간 측정")
@@ -220,6 +223,7 @@ def parser():
     mistakes.add_argument("--wrong-pick", action="store_true", help="올바른 작업 전에 잘못된 작업을 한 번 골랐음")
     mistakes.add_argument("--wrong-picks", type=int, help="올바른 작업 전에 잘못 고른 작업 횟수")
     sub.add_argument("--reexplanations", type=int, default=0, help="다시 설명한 횟수")
+    sub.add_argument("--first-action", choices=("correct", "incorrect"), help="처음 선택한 행동이 적절했는지 기록")
     used = sub.add_mutually_exclusive_group()
     used.add_argument("--used-stale-evidence", dest="stale_use", action="store_true", help="오래된 근거를 현재 판정에 사용")
     used.add_argument("--no-stale-evidence", dest="stale_use", action="store_false", help="오래된 근거를 현재 판정에 사용하지 않음")
@@ -517,7 +521,7 @@ def dispatch(args):
         if args.command == "close-session":
             return close_note(args.home, args.project, args.summary, args.next_action, args.worklog_dir)
         return pickup(args.home, args.project, measure=args.measure, classic=args.classic,
-                      goal=args.goal, compact=args.compact)
+                      goal=args.goal, compact=args.compact, prepare_only=args.prepare_only)
     if args.command == "resume-time":
         from . import resume_metrics
         if args.operation == "start":
@@ -529,7 +533,8 @@ def dispatch(args):
         if args.operation == "finish":
             return resume_metrics.finish(args.home, args.id, args.project, wrong_pick=args.wrong_pick,
                                          wrong_picks=args.wrong_picks, reexplanations=args.reexplanations,
-                                         stale_evidence_used=args.stale_use)
+                                         stale_evidence_used=args.stale_use,
+                                         first_action_correct={"correct": True, "incorrect": False}.get(args.first_action))
         return resume_metrics.summary(args.home, args.project)
     if args.command == "browser-check":
         command = ["node", str(Path(__file__).with_name("browser-check.mjs")), str(args.file.resolve())]
@@ -723,7 +728,8 @@ def dispatch(args):
         if args.command in ("show", "resume-view"):
             view = observe(task, store.home)
             if args.command == "resume-view":
-                return view["resume_packet"]
+                from .resume_worklog import resume_view
+                return resume_view(task, view, worklog=args.worklog, prepare_only=args.prepare_only)
             return {"task": task, "observed_git": view["observed_git"], **view["freshness"],
                     "recovery": view["recovery"], "resume_packet": view["resume_packet"]}
         if args.command == "brief":

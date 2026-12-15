@@ -11,6 +11,7 @@ import shlex
 import stat
 from zoneinfo import ZoneInfo
 
+from .connections import task_key
 from .core import WorkflowError, atomic_write, ensure_not_held, now
 
 
@@ -68,20 +69,48 @@ def sync_documents(store, task):
     return bool(changed)
 
 
+def worklog_metadata(task, view):
+    """Shared projection for export and comparison. Saving an export advances the revision."""
+    packet = view["resume_packet"]
+    evidence = {item["kind"] for item in packet["valid_evidence"]}
+    # Two checks can have the same outcome while referring to different inputs.
+    context = {k: v for k, v in packet.items() if k not in {"revision", "ledger"}}
+    context.update(created_at=task["created_at"], blocker=task.get("blocker"))
+    fields = {
+        "type": "worklog",
+        "title": plain(task["goal"]),
+        "task_id": task["id"],
+        "task_key": task_key(packet["ledger"], task["id"]),
+        "resume_fingerprint": hashlib.sha256(json.dumps(context, sort_keys=True).encode()).hexdigest(),
+        "task_status": task["status"],
+        "status": "done" if "completion" in evidence else "blocked" if task["status"] == "blocked" else "partial",
+        "resume_action": packet["next_action"]["action"],
+        "next_action": " ".join(plain(packet["next_action"]["text"]).splitlines()),
+    }
+    current = view["observed_git"]
+    if current.get("fingerprint") and not current.get("archived") and not current.get("error"):
+        fields["code_fingerprint"] = current["fingerprint"]
+    if "verification" in evidence:
+        fields["verification_status"] = "passed" if task["verification"]["passed"] else "failed"
+    elif not task.get("verification"):
+        fields["verification_status"] = "not_run"
+    return fields
+
+
 def worklog(store, task, view):
     current = view["observed_git"]
     cfg = (task.get("project_config") or {}).get("exports", {})
     date = dt.datetime.fromisoformat(task["created_at"]).astimezone(ZoneInfo(cfg.get("timezone", "UTC"))).date().isoformat()
-    evidence = {item["kind"] for item in view["resume_packet"]["valid_evidence"]}
-    done = "completion" in evidence
-    status = "done" if done else "blocked" if task["status"] == "blocked" else "partial"
+    fields = worklog_metadata(task, view)
+    status, title, next_step = fields["status"], fields["title"], fields["next_action"]
     from .report import build
     report = build(task, view)
-    title = plain(task["goal"])
-    lines = ["---", "type: worklog", f"date: {date}", "title: " + json.dumps(title, ensure_ascii=False),
-             "agent: " + ("claude-code" if task["owner"] == "claude" else task["owner"]), "status: " + status,
+    metadata = [key + ": " + (value if key in {"type", "status", "verification_status"}
+                              else json.dumps(value, ensure_ascii=False)) for key, value in fields.items()]
+    lines = ["---", *metadata, f"date: {date}",
+             "agent: " + ("claude-code" if task["owner"] == "claude" else task["owner"]),
              "sensitivity: private", "tags: [agent-workflow, worklog]", "---", "", "# " + title, "", "## 작업 개요",
-             report["headline"], "", *("- " + plain(line) for line in report["details"]), "", plain(report["next"]), "", "## 배경 / 요청",
+             report["headline"], "", *("- " + plain(line) for line in report["details"]), "", "## 배경 / 요청",
              "> " + title.replace("\n", "\n> "), "", "## 변경 사항", "| 파일 | 변경 | 요지 |", "|---|---|---|"]
     from .policy import changed_files
     from .session_notes import read_only_git
@@ -106,20 +135,41 @@ def worklog(store, task, view):
     if task.get("recoveries"):
         lines.append(f"- 복구를 {len(task['recoveries'])}회 시도했어요.")
     lines += ["", "## 검증"]
-    results = (task.get("verification") or {}).get("results", [])
-    for item in results:
-        lines.append(f"- `{plain(shlex.join(item['argv']))}` → 종료 코드 `{item['exit_code']}`")
-    if not results:
+    if "verification_status" not in fields:
+        lines.append("- 이전 검사 결과는 현재 코드와 검사 환경에서 다시 확인해야 해요.")
+    elif fields["verification_status"] == "not_run":
         lines.append("- 검증 없음")
-    lines += ["- " + report["details"][0], "- " + report["details"][1],
-              "", "## 이슈 / 미해결", "- " + plain(task.get("blocker") or (task.get("release") or {}).get("error") or "없음"),
-              "", "## 후속 작업", "- " + plain(report["next"]), "", "## 참고 / 링크",
-              "- 인계에 기록된 다음 단계 · " + plain(view["resume_packet"]["next_action"]["text"]),
+    else:
+        for item in task["verification"].get("results", []):
+            lines.append(f"- `{plain(shlex.join(item['argv']))}` → 종료 코드 `{item['exit_code']}`")
+    lines += ["- " + report["details"][0], "- " + report["details"][1], "", "## 이슈 / 미해결"]
+    issue = task.get("blocker") or (task.get("release") or {}).get("error")
+    if status == "blocked":
+        condition = "원장에서 차단 사유가 해소된 근거를 확인해야 해요."
+        if task.get("hold"):
+            condition = "수동 보류가 해제된 뒤 원장의 차단 사유를 다시 확인해야 해요."
+        elif fields.get("verification_status") == "failed":
+            condition = "실패 원인을 수정하고 현재 입력으로 필수 검사를 통과해야 해요."
+        elif fields["resume_action"] == "repair":
+            condition = "리뷰 지적을 수정하고 현재 변경에 대한 독립 리뷰를 통과해야 해요."
+        lines += ["- 원인: " + plain(issue or "원장에 차단 사유가 기록되지 않았어요."), "- 해제 조건: " + condition]
+    else:
+        lines.append("- " + plain(issue or "없음"))
+    if status == "partial":
+        scope = "작업 목표와 완료 조건을 등록했어요."
+        if task.get("implementation"):
+            scope += " 구현 결과를 기록했어요."
+        if fields.get("verification_status") == "passed":
+            scope += " " + report["details"][0]
+        lines += ["- 완료 범위: " + scope, "- 남은 범위: " + next_step]
+    follow_up = "- 없음" if fields["resume_action"] == "complete" else "- [ ] " + next_step
+    lines += ["", "## 후속 작업", follow_up, "", "## 참고 / 링크",
+              "- 작업 ID · `" + task["id"] + "`",
               "- 근거: `" + str(store.directory(task["id"]) / "handoff/state.json") + "`", "", "## 작업 흐름도", "```mermaid", "flowchart TD",
               '    A["작업 등록"] --> B["현재 변경 확인"]', '    B --> C["검사 기록 확인"]',
               '    C --> D["리뷰 기록 확인"]', f'    D --> E["결과: {status}"]', "```", "", "## 요약",
               f"- {report['headline']} · `{task['id']}`", "- " + report["details"][2],
-              "- " + plain(report["next"])]
+              "- " + next_step]
     return date, "\n".join(lines) + "\n"
 
 
