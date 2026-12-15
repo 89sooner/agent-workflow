@@ -81,6 +81,25 @@ Full export is not performed. Semantic resume uses the latest checkpoint and
 current source, not a native Codex/Claude session ID. Existing native sessions
 are not silently resumed or killed.
 
+## Explicit skill requests
+
+```bash
+agent-workflow patterns --source HISTORY.jsonl --since 2026-10-01 --until 2026-10-31
+```
+
+Repeat `--source` to limit the scan to specific Codex or Claude histories.
+Dates include both endpoints in UTC. For each provider, read `skills` by name.
+Use `calls` for distinct requesting inputs, `sessions` for distinct sessions,
+`dollar_calls` and `slash_calls` for notation, and `monthly_calls` and
+`monthly_sessions` for trends. A session crossing a month boundary counts
+once overall and once in each month with a request.
+
+`skill_pairs_sessions` counts sessions requesting both skills in any order.
+The fixed allowlist covers 25 public names. Leading `/name` commands and
+leading `$name` requests, including `Use $name`, are counted. Treat the totals
+as explicit requests. Execution, success and automatic selection are unobserved.
+The legacy `commands` and `command_pairs_sessions` have a separate scope.
+
 ## Release and queue
 
 After the user has selected the actual target:

@@ -354,3 +354,17 @@ agent-workflow patterns --since 2026-10-01 --until 2026-10-31
 ```
 
 공급자별 입력·세션 수, 주제별 세션 수, 명령이 함께 나타난 세션 수를 비교한다. 예를 들어 인계와 일지가 같은 세션에 자주 등장하면 사례 5를, 화면 검증이 반복되면 사례 6의 묶음을 검토한다. UTC 날짜 구간의 양끝을 포함하며, 키워드 한 입력이 여러 주제에 들어갈 수 있다. 호출 횟수만으로 두 명령의 순서나 실제 작업 성공을 판단하지 않는다. 추가 입력 이력은 `--source FILE`을 반복해 지정할 수 있다.
+
+다음 합성 입력으로 두 표기가 같은 스킬에 집계되는지 확인할 수 있다.
+
+```bash
+sample=$(mktemp)
+cat > "$sample" <<'JSONL'
+{"session_id":"demo","ts":1738367999,"text":"$ctx-pack $edit-apply"}
+{"session_id":"demo","ts":1738368000,"text":"/ctx-pack"}
+{"session_id":"demo","ts":1738368000,"text":"/ctx-pack"}
+JSONL
+agent-workflow patterns --source "$sample"
+```
+
+`duplicate_rows`는 1이다. `providers.codex.skills.ctx-pack`의 `calls`는 2, `sessions`는 1이다. UTC로 1월과 2월에 한 번씩 요청했으므로 `monthly_calls`의 두 값은 각각 1이다. `skill_pairs_sessions`에서 `ctx-pack + edit-apply`는 1이다. 이 통계에는 입력 원문, 세션 ID, 명령 인자가 포함되지 않는다.

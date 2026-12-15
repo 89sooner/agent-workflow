@@ -20,6 +20,26 @@ COMMANDS = {
     "rate-limit-options", "compact", "goal", "grill-me", "build-srs-prd-env",
 }
 COMMAND = re.compile(r"^/([\w:-]+)(?=\s|$)")
+
+# Independent of COMMANDS so historical slash-command buckets remain comparable.
+# Public names from 89sooner/skills custom/. Never discover labels from user input.
+SKILLS = frozenset({
+    "agent-context-handoff", "agent-workflow", "api-compat-check", "bio-research",
+    "build-html-artifacts", "build-srs-prd-env", "chat-loop", "ctx-pack",
+    "data-reconcile", "edit-apply", "first-principles", "katakuri-backtest-analysis",
+    "like-astra6", "like-fable5", "model-bench", "obsidian-second-brain",
+    "output-contract", "paste-guard", "skill-doctor", "skill-routing-eval",
+    "soonho-design", "verify-digest", "visual-regression", "web-probe", "work-ledger",
+})
+USE_PREFIX = re.compile(r"(?:please[ \t]+)?use[ \t]+(?=\$)", re.I)
+DOLLAR_SKILL = re.compile(
+    r"\$([a-z0-9]+(?:-[a-z0-9]+)*)"
+    r"(?:으?로|[을를](?=[ \t]*(?:사용|활용|적용|실행|호출))|[와과](?=[ \t]+\$))?"
+    r"(?=\s|$|,(?=[ \t]*\$))"
+)
+SKILL_SEPARATOR = re.compile(r"(?:,[ \t]*|[ \t]+(?:(?:and|및)[ \t]+)?)", re.I)
+DEFINITION = re.compile(r"[ \t]+(?:(?:is|are|means?|refers to)\b|사용법|뜻|표기|이?라는|이?란\b)", re.I)
+
 RULES = {
     "인계·문맥 복원": r"handoff|인수인계|인계|핸드오프|컨텍스트|다음 세션|새 세션",
     "기록·문서화": r"옵시디언|obsidian|second-brain|작업\s*일지|worklog|문서화|기록해|기록하",
@@ -36,6 +56,62 @@ RULES = {
     "도구·자동화": r"자동화|스킬|플러그인|자동으로|automation|plugin|\bskill\b",
 }
 MATCHERS = {name: re.compile(pattern, re.I) for name, pattern in RULES.items()}
+
+
+def explicit_skills(surface):
+    """Read the leading request only. Do not search prose or slash-command arguments."""
+    if surface.startswith("/"):
+        command = COMMAND.match(surface)
+        return {command[1]: "/"} if command and command[1] in SKILLS else {}
+    prefix = USE_PREFIX.match(surface)
+    offset = prefix.end() if prefix else 0
+    found = {}
+    while match := DOLLAR_SKILL.match(surface, offset):
+        name = match[1]
+        if name not in SKILLS:
+            break
+        if not prefix and DEFINITION.match(surface, match.end()):
+            return {}
+        found[name] = "$"
+        separator = SKILL_SEPARATOR.match(surface, match.end())
+        if not separator:
+            break
+        offset = separator.end()
+    return found
+
+
+class SkillUsage:
+    """Aggregate explicit requests for one provider after filtering and deduplication."""
+
+    def __init__(self):
+        self.markers = defaultdict(Counter)
+        self.months = defaultdict(Counter)
+        self.sessions = defaultdict(set)
+
+    def record(self, surface, sid, month):
+        for name, marker in explicit_skills(surface).items():
+            self.markers[name][marker] += 1
+            self.months[name][month] += 1
+            self.sessions[sid].add((name, month))
+
+    def summary(self):
+        sessions, pairs = Counter(), Counter()
+        monthly = defaultdict(Counter)
+        for uses in self.sessions.values():
+            names = {name for name, _ in uses}
+            sessions.update(names)
+            pairs.update(" + ".join(pair) for pair in combinations(sorted(names), 2))
+            for name, month in uses:
+                monthly[name][month] += 1
+        skills = {}
+        for name, counts in sorted(self.markers.items(), key=lambda item: (-item[1].total(), item[0])):
+            skills[name] = {
+                "calls": counts.total(), "sessions": sessions[name],
+                "dollar_calls": counts["$"], "slash_calls": counts["/"],
+                "monthly_calls": dict(sorted(self.months[name].items())),
+                "monthly_sessions": dict(sorted(monthly[name].items())),
+            }
+        return {"skills": skills, "skill_pairs_sessions": dict(pairs.most_common())}
 
 
 def default_sources():
@@ -72,6 +148,7 @@ def summarize(sources=None, *, since=None, until=None):
     sessions = defaultdict(dict)
     counts = defaultdict(Counter)
     commands = defaultdict(Counter)
+    skill_usage = defaultdict(SkillUsage)
     months = defaultdict(Counter)
     days = defaultdict(set)
     tag_counts = defaultdict(Counter)
@@ -98,8 +175,10 @@ def summarize(sources=None, *, since=None, until=None):
                 seen.add(key)
                 counts[provider]["inputs"] += 1
                 days[provider].add(day)
-                months[provider][day.isoformat()[:7]] += 1
+                month = day.isoformat()[:7]
+                months[provider][month] += 1
                 surface = message.strip()
+                skill_usage[provider].record(surface, sid, month)
                 match = COMMAND.match(surface)
                 if match:
                     command = match[1] if match[1] in COMMANDS else "other"
@@ -134,6 +213,7 @@ def summarize(sources=None, *, since=None, until=None):
                        for k, n in sorted(tag_counts[provider].items(), key=lambda it: (-it[1], it[0]))},
             "commands": {k: {"inputs": n, "sessions": cmd_sessions[k]} for k, n in commands[provider].most_common()},
             "command_pairs_sessions": dict(co_use.most_common()),
+            **skill_usage[provider].summary(),
         }
     return {"source_files": len(paths), "invalid_rows": invalid, "outside_date_range": filtered,
             "duplicate_rows": duplicates, "providers": providers}
