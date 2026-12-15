@@ -335,6 +335,7 @@ def handler(home, token, *, read_only=False, observer=False):
                     has_events = store.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").fetchone()
                     rows = store.db.execute("SELECT seq,at,kind,data FROM events WHERE task_id=? ORDER BY seq DESC LIMIT 60", (task["id"],)).fetchall() if has_events else []
                     events = [{"seq": r[0], "at": r[1], "kind": r[2], "data": json.loads(r[3])} for r in rows]
+                    from .report import build as human_report
                     from .release_status import summarize_release
                     from .recommendation_records import task_summary
                     from . import goals
@@ -342,7 +343,7 @@ def handler(home, token, *, read_only=False, observer=False):
                     from .connections import resume_links
                     return self.response({"task": task, "goal_mode": progress, **resume_links(store.home, task["id"]),
                                           "katakuri_goal": progress if goals.kind(task) == "katakuri" else None, **view,
-                                          "release_status": summarize_release(task),
+                                          "release_status": summarize_release(task), "report": human_report(task, view),
                                           "recommendation": task_summary(store, task),
                                           "observation": observation,
                                           "events": events, "jobs": [j for j in list_jobs(store) if j["task_id"] == task["id"]]})
@@ -421,9 +422,10 @@ def handler(home, token, *, read_only=False, observer=False):
                     from . import runner_defaults
                     if set(data) == {"reset"} and data["reset"] is True:
                         result = runner_defaults.update(store)
-                    elif (data.get("owner") in PROVIDERS and not set(data) - {"owner", "model", "legacy_profiles", "keep_profiles"}
+                    elif (data.get("owner") in PROVIDERS and not set(data) - {"owner", "model", "review_model", "fallback_model", "legacy_profiles", "keep_profiles"}
                           and isinstance(data.get("legacy_profiles", []), list) and isinstance(data.get("keep_profiles", []), list)):
                         result = runner_defaults.update(store, data["owner"], model=data.get("model"),
+                                                        review_model=data.get("review_model"), fallback_model=data.get("fallback_model"),
                                                         adopt_legacy=data.get("legacy_profiles", False),
                                                         keep_profiles=data.get("keep_profiles", []))
                     else:

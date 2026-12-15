@@ -10,6 +10,7 @@
 | Katakuri에 최종 목표를 맡기거나 같은 목표 재개 | [목표 등록](KATAKURI_GOAL.ko.md#web) · [근거 제출과 예산 조정](KATAKURI_GOAL.ko.md#resume) |
 | 작업 ID 없이 이어서 진행할 항목 찾기 | [작업 찾기와 자동 ID](#pickup) |
 | 오늘 작업을 닫고 다른 에이전트로 이어가기 | [등록 없는 세션](#sessions) |
+| 모델 제한, 대체 모델, 실행 점검, 한국어 보고 | [사내 OpenCode 시작하기](OFFICE.ko.md) |
 | 회사 전체 프로젝트의 기본 실행기 지정 | [전역 기본 실행기와 프로젝트별 예외](#runner-defaults) |
 | OpenCode로 구현과 리뷰 실행 | [OpenCode 실행기](#opencode-runner) |
 | 어떤 검사를 붙일지 결정하고 작업 등록 | [프로필과 추천](#profiles) |
@@ -208,6 +209,8 @@ agent-workflow runner set opencode --adopt-legacy-defaults
 
 `create --profile NAME`, 연결한 프로필의 `start`, 관리 화면, 연속 목표는 같은 프로필 설정을 사용한다. 전역 설정이 있을 때 `create --project 경로`도 같은 원장에서 `connect --profile`로 연결한 프로젝트의 실행기와 모델을 우선한다. 이때 검사와 준비 명령까지 적용하려면 `--profile NAME`을 사용한다. 프로필이 없어도 `create`는 전역 설정을 적용한다. 작업 등록 후 `agent-workflow run 작업ID --dry-run`으로 모델 호출 전에 역할과 실행 계획을 확인할 수 있다.
 
+0.5.0부터 `runner set opencode --model ID`에 선택한 `--review-model ID`, `--fallback-model ID`, `--restrict`를 추가할 수 있다. 역할별 대체 목록을 프로젝트에 명시하면 빈 배열도 유지한다. 전용 제한을 켠 경우에는 명시적 예외도 허용 범위 내에서만 실행할 수 있다. 허용 목록 확인과 해제는 [사내 설정](OFFICE.ko.md)을 참고한다.
+
 <a id="opencode-runner"></a>
 
 ### OpenCode로 구현과 리뷰 실행하기
@@ -355,6 +358,8 @@ agent-workflow start '인계 문서의 링크를 확인한다.' --project . --ch
 
 ## 4. 구현·검사·리뷰와 증거 해석
 
+터미널의 실행 결과와 관제실 작업 상세에 한국어 요약이 표시된다. `agent-workflow report ID`는 모델 호출 없이 현재 근거를 읽고, `report ID --json`은 같은 요약 데이터를 반환한다. 터미널에서도 기존 실행 JSON이 필요하면 `agent-workflow --json run ID`처럼 전역 옵션을 앞에 둔다. 파이프와 파일로 보내는 실행 결과는 기존 JSON을 유지한다. [비교 범위와 보고 방식](OFFICE.ko.md)
+
 에이전트가 `check`, `run`, `goal run` 등의 JSON 결과를 읽을 때는 종료 코드와 표준 출력을 함께 확인한다. 진행 로그와 검사 재시도 안내는 표준 오류로 나온다. 두 스트림을 합치면 JSON을 직접 읽을 수 없다. 대기열 로그에서는 두 스트림을 함께 볼 수 있다.
 
 | 단계 | 대화형 진행 | 자동 진행 |
@@ -365,7 +370,7 @@ agent-workflow start '인계 문서의 링크를 확인한다.' --project . --ch
 | 독립 검토 | `brief ID --role review`, `result-schema`로 실제 검토자에게 검토 요청. 결과를 `review-import`로 등록 | 지정한 검토자가 별도 세션에서 검토 |
 | 마감·인계 | `finish ID`로 증거 확인 후 완료 처리, `handoff ID`로 재개 자료 생성, `finalize ID`로 내보내기 | 실제 검사와 지정 리뷰 통과 후 마감. 릴리스가 설정되어 있으면 다음 단계까지 수행 |
 
-검토에 사용할 수 있는 담당은 `claude`, `codex`, `opencode`, `codex-session`, `opencode-session`, `none`이다. 구현과 검토는 서로 다른 담당으로 지정한다. `codex-session`과 `opencode-session`은 구현 대화를 이어받지 않는 새 검토 세션이며 실제 호출 영수증을 확인한다. `none`을 선택한 작업도 실제 검사를 통과해야 완료 처리할 수 있다.
+검토에 사용할 수 있는 담당은 `claude`, `codex`, `opencode`, `claude-session`, `codex-session`, `opencode-session`, `none`이다. Claude만 설치한 경우 `--owner claude --reviewer claude-session`을 직접 지정하면 CLI에 새 세션 ID를 전달하고 응답에 같은 ID가 있는지 확인한다. 구현과 검토는 서로 다른 담당으로 지정한다. `codex-session`과 `opencode-session`은 구현 대화를 이어받지 않는 새 검토 세션이며 실제 호출 영수증을 확인한다. `none`을 선택한 작업도 실제 검사를 통과해야 완료 처리할 수 있다.
 
 수동 검토는 검토 **시작 시점**의 `show` 결과에서 `observed_git.fingerprint`와 참조 문서가 있을 때 `refs_fingerprint`를 기록한다. 실제 독립 검토자가 돌려준 JSON의 `outcome`, `summary`, `next_action`, `findings`를 확인하고 해당 지문·검토자 이름과 함께 `review-import`에 넘긴다. 검사 재실행은 예전 리뷰를 초기화한다. 유효한 검사·리뷰가 이미 있다면 `run`의 재개 경로가 이를 재사용한다. [수동 검토 명령과 JSON 예제](../skills/agent-workflow/references/commands.md)
 

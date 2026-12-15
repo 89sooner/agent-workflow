@@ -73,14 +73,15 @@ def worklog(store, task, view):
     cfg = (task.get("project_config") or {}).get("exports", {})
     date = dt.datetime.fromisoformat(task["created_at"]).astimezone(ZoneInfo(cfg.get("timezone", "UTC"))).date().isoformat()
     evidence = {item["kind"] for item in view["resume_packet"]["valid_evidence"]}
-    verified = "verification" in evidence and (task.get("verification") or {}).get("passed") is True
     done = "completion" in evidence
     status = "done" if done else "blocked" if task["status"] == "blocked" else "partial"
+    from .report import build
+    report = build(task, view)
     title = plain(task["goal"])
     lines = ["---", "type: worklog", f"date: {date}", "title: " + json.dumps(title, ensure_ascii=False),
              "agent: " + ("claude-code" if task["owner"] == "claude" else task["owner"]), "status: " + status,
              "sensitivity: private", "tags: [agent-workflow, worklog]", "---", "", "# " + title, "", "## 작업 개요",
-             f"- 작업 `{task['id']}`의 기록 상태는 `{task['status']}`이다.", "", "## 배경 / 요청",
+             report["headline"], "", *("- " + plain(line) for line in report["details"]), "", plain(report["next"]), "", "## 배경 / 요청",
              "> " + title.replace("\n", "\n> "), "", "## 변경 사항", "| 파일 | 변경 | 요지 |", "|---|---|---|"]
     from .policy import changed_files
     from .session_notes import read_only_git
@@ -94,35 +95,31 @@ def worklog(store, task, view):
         raw = reader(task["project"], "diff", "--name-only", "-z", task["baseline"]["head"], task["release"]["commit"], binary=True)
         touched = [os.fsdecode(x) for x in raw.split(b"\0") if x]
     for path in touched:
-        lines.append("| `" + plain(path).replace("|", "\\|") + "` | 변경 | Git 변경 목록에서 확인했다. |")
+        lines.append("| `" + plain(path).replace("|", "\\|") + "` | 변경 | Git 변경 목록에서 확인했어요. |")
     if not readable:
-        lines.append("| 미확인 | 미확인 | 현재 작업 트리를 관측할 수 없다. |")
+        lines.append("| 미확인 | 미확인 | 현재 작업 폴더를 확인할 수 없어요. |")
     elif not touched:
-        lines.append("| 없음 | 없음 | 새 파일 변경을 기록하지 않았다. |")
-    lines += ["", "## 진행 과정", "1. 도구가 작업 목표와 완료 조건을 등록했다."]
+        lines.append("| 없음 | 없음 | 새로 바뀐 파일이 없어요. |")
+    lines += ["", "## 진행 과정", "1. 작업 목표와 완료 조건을 등록했어요."]
     if task.get("implementation"):
-        lines.append("2. 구현 결과를 기록했다.")
+        lines.append("2. 구현 결과를 기록했어요.")
     if task.get("recoveries"):
-        lines.append(f"- 도구가 복구 시도 {len(task['recoveries'])}회를 기록했다.")
+        lines.append(f"- 복구를 {len(task['recoveries'])}회 시도했어요.")
     lines += ["", "## 검증"]
     results = (task.get("verification") or {}).get("results", [])
     for item in results:
-        lines.append(f"- `{plain(shlex.join(item['argv']))}` → 결과: 종료 코드 `{item['exit_code']}`이다.")
+        lines.append(f"- `{plain(shlex.join(item['argv']))}` → 종료 코드 `{item['exit_code']}`")
     if not results:
         lines.append("- 검증 없음")
-    lines += [f"- 현재 코드의 검사 증거는 {'유효하다' if verified else '유효하지 않다'}.",
-              f"- 지정 리뷰 상태는 `{(task.get('review') or {}).get('verdict', '미지정' if task['reviewer'] == 'none' else '미실행')}`이다.",
+    lines += ["- " + report["details"][0], "- " + report["details"][1],
               "", "## 이슈 / 미해결", "- " + plain(task.get("blocker") or (task.get("release") or {}).get("error") or "없음"),
-              "", "## 후속 작업", "- [ ] " + plain(view["resume_packet"]["next_action"]["text"]), "", "## 참고 / 링크",
+              "", "## 후속 작업", "- " + plain(report["next"]), "", "## 참고 / 링크",
+              "- 인계에 기록된 다음 단계 · " + plain(view["resume_packet"]["next_action"]["text"]),
               "- 근거: `" + str(store.directory(task["id"]) / "handoff/state.json") + "`", "", "## 작업 흐름도", "```mermaid", "flowchart TD",
               '    A["작업 등록"] --> B["현재 변경 확인"]', '    B --> C["검사 기록 확인"]',
               '    C --> D["리뷰 기록 확인"]', f'    D --> E["결과: {status}"]', "```", "", "## 요약",
-              f"1. 결과: 작업 상태는 `{status}`이다.", f"2. 작업 식별자는 `{task['id']}`이다.",
-              f"3. 검사 명령 {len(results)}개의 결과를 기록했다.",
-              f"4. 현재 검사 증거는 {'유효하다' if verified else '유효하지 않다'}.",
-              f"5. 검토 담당은 `{task['reviewer']}`이다.",
-              f"6. 릴리스 단계는 `{(task.get('release') or {}).get('stage', '미설정')}`이다.",
-              "7. 다음 세션은 인계 파일로 작업을 확인한다."]
+              f"- {report['headline']} · `{task['id']}`", "- " + report["details"][2],
+              "- " + plain(report["next"])]
     return date, "\n".join(lines) + "\n"
 
 

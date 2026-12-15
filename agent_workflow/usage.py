@@ -19,6 +19,7 @@ def numeric(value):
 def _opencode_usage(agent, path):
     tokens = {}
     cost = session = None
+    reported = set()
     incomplete = in_step = False
     try:
         for event in opencode_runner.events(path):
@@ -34,6 +35,9 @@ def _opencode_usage(agent, path):
             if not isinstance(part, dict):
                 incomplete = True
                 continue
+            provider, model = part.get("providerID"), part.get("modelID")
+            if all(isinstance(v, str) and 0 < len(v) <= 160 and v.isprintable() for v in (provider, model)):
+                reported.add(provider + "/" + model)
             if numeric(part.get("cost")):
                 cost = (cost or 0) + part["cost"]
             usage = part.get("tokens")
@@ -59,7 +63,8 @@ def _opencode_usage(agent, path):
     if incomplete or in_step:
         tokens = {}
     return {"agent": agent, "tokens": tokens or None, "reported_cost_usd": cost,
-            "source": str(path), "known": bool(tokens) or cost is not None, "native_session_id": session}
+            "source": str(path), "known": bool(tokens) or cost is not None, "native_session_id": session,
+            "observed_model": next(iter(reported)) if len(reported) == 1 and not incomplete and not in_step else None}
 
 
 def observation(agent, directory):

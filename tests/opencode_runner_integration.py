@@ -66,7 +66,8 @@ def exercise(server, root):
             "checks": [[sys.executable, "check.py"]],
             "execution": {"models": {"review": "local/review"}},
         })
-        runner_defaults.update(store, "opencode", model="local/implement")
+        runner_defaults.update(store, "opencode", model="local/implement", review_model="local/review",
+                               fallback_model="local/advisor", restrict=True)
         task = create_from_profile(store, "OC", "local", "Write answer.txt", ["Contains 42"])
         server.target = Path(task["project"]) / "answer.txt"
         outcome = execute(store, task["id"], timeout=45, repairs=0, recoveries=0)
@@ -87,6 +88,9 @@ def exercise(server, root):
         else:
             assert not tools.intersection({"write", "edit", "apply_patch", "opencode_worktree_remove"})
         assert ("read" in tools) == (model != "advisor")
+        if model == "review":
+            assert "Changes since registration" in json.dumps(messages)
+            assert "+42" in json.dumps(messages)
         assert "JSON Schema" in json.dumps(messages)
     print("OpenCode runner verified: isolated write, checks, independent review, usage, advisor")
 

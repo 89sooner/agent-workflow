@@ -8,7 +8,7 @@ from pathlib import PurePosixPath
 import re
 import time
 
-from . import check_advisor_models, profiles
+from . import check_advisor_models, profiles, runner_defaults
 from .agents import PROVIDERS
 from .check_advisor_git import _patch_text, change_context
 from .core import Store, WorkflowError
@@ -74,7 +74,7 @@ def _text(value, name):
 
 
 def measure(home, profile, base, candidate, criteria, *, reviewer, implementation_report,
-            expected_defect, timeout=90, blind_first=True):
+            expected_defect, timeout=90, blind_first=True, model=None):
     """Score two fresh read-only reviews and a zero-call, review-only pass-through control."""
     if reviewer not in PROVIDERS or type(timeout) is not int or not 1 <= timeout <= 600:
         raise WorkflowError("리뷰 공급자는 claude, codex 또는 opencode, 호출당 시간 한도는 1~600초입니다.")
@@ -89,7 +89,15 @@ def measure(home, profile, base, candidate, criteria, *, reviewer, implementatio
     report = _text(implementation_report, "구현 보고")
     with closing(Store(home, read_only=True)) as store:
         record = profiles.get(store, profile)
+        defaults = runner_defaults.current(store)
     config = record["config"]
+    if model is not None:
+        if reviewer != "opencode":
+            raise WorkflowError("모델 ID는 OpenCode 리뷰 측정에만 지정할 수 있어요.")
+        runner_defaults.checked_id(model)
+    elif reviewer == "opencode":
+        model = runner_defaults.auxiliary_model(defaults, config, "review")
+    runner_defaults.check_model(defaults, reviewer, model)
     change = change_context(config["project"], base, candidate=candidate, excluded_paths=config.get("forbidden_paths", []))
     packet = {"criteria": criteria, "change": change}
     order = ["blind", "with_report"] if blind_first else ["with_report", "blind"]
@@ -108,10 +116,12 @@ def measure(home, profile, base, candidate, criteria, *, reviewer, implementatio
         if omitted or (name == "with_report" and "[REDACTED]" in report):
             error = "리뷰 입력이 비었거나 필터·길이 한도로 일부 근거가 생략됐습니다."
         else:
+            runner_defaults.check_call(home, reviewer, model)
             start = time.monotonic_ns()
             try:
                 response = check_advisor_models.ask_json(reviewer, json.dumps(payload, ensure_ascii=True), timeout,
-                                                         system_prompt=REVIEW_INSTRUCTIONS, schema=RESULT_SCHEMA, call=call)
+                                                         system_prompt=REVIEW_INSTRUCTIONS, schema=RESULT_SCHEMA, call=call,
+                                                         **({"model": model} if model else {}))
                 answer = validate_result(response, "review")
             except (WorkflowError, OSError) as exc:
                 error = str(exc)
@@ -130,6 +140,6 @@ def measure(home, profile, base, candidate, criteria, *, reviewer, implementatio
     delta.update(calls=informed["calls"] - blind["calls"], elapsed_ms=informed["elapsed_ms"] - blind["elapsed_ms"])
     return {"kind": "agent-workflow.review-measurement", "version": 1, "status": "complete" if comparable else "incomplete",
             "profile": profile, "profile_digest": record["digest"], "base": change["base"], "candidate": change["candidate"],
-            "input_digest": _digest(packet), "implementation_report_digest": _digest(report), "reviewer": reviewer,
+            "input_digest": _digest(packet), "implementation_report_digest": _digest(report), "reviewer": reviewer, "requested_model": model,
             "ground_truth": expected_defect, "order": order, "no_review": control, "arms": arms,
             "pair_delta": delta}

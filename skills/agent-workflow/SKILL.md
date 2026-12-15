@@ -42,6 +42,18 @@ Use `dashboard_path` with the server that can read that ledger.
 Do not start a queue worker for a status check.
 See the [decision table](../../docs/USER_GUIDE.ko.md#pickup).
 
+## Reporting to the user
+
+Write user updates in the user's language. For Korean, use short, warm 해요체.
+Lead with the outcome and its effect on the user's task. Name the changes and
+the checks that actually ran. Explain a blocker in plain language, then give
+one next action if the user needs to act. Separate local completion, review,
+merge, deployment and health. Never treat missing or outdated evidence as a pass.
+Use `agent-workflow report ID` for the human summary and `show ID` for evidence.
+Label requested models separately from confirmed ones. Keep raw logs and JSON
+for details. Use `agent-workflow --json run ID` to force JSON in a terminal.
+These rules apply to user-facing prose only.
+
 ## Agent communication
 
 Use ASD-STE100 Simplified Technical English, Issue 9, for agent instructions,

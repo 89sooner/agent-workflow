@@ -704,6 +704,9 @@ def deploy_release(store, task, timeout, fd, retry=False, budget=None):
 
 @traced("release")
 def release_task(store, task_id, timeout=300, retry_deploy=False):
+    from .runner_defaults import current as runner_settings
+    if runner_settings(store)["allowed_models"]:
+        raise WorkflowError("OpenCode 전용 제한이 켜져 있어요. 이 원장에서는 자동 병합과 배포를 실행하지 않아요.")
     task = store.get(task_id)
     from .policy import reservation
     with store.lock(task["project"]) as tree_fd, reservation(store, task) as resource_fd:

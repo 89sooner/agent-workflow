@@ -50,7 +50,7 @@ def build_packet(config, criteria, root, base=None, *, candidate=None):
 def recommend(home, profile, criteria, *, project=None, base=None, provider=None,
               reviewer="auto", preview=False, timeout=90, record_result=False,
               expected_input_digest=None, expected_providers=None, candidate=None, measure_calls=False,
-              expected_profile_digest=None):
+              expected_profile_digest=None, primary_model=None, review_model=None):
     if candidate is not None and record_result:
         raise WorkflowError("고정 커밋 비교는 측정 보고서로 저장하세요. 작업 트리 추천 기록과 입력이 다릅니다.")
     if provider not in (None, *PROVIDERS) or reviewer not in ("auto", "none", *PROVIDERS):
@@ -71,7 +71,14 @@ def recommend(home, profile, criteria, *, project=None, base=None, provider=None
     config = record["config"]
     if provider is None:
         provider = "opencode" if config["owner"] == "opencode" else "codex"
-    if reviewer == provider:
+    if primary_model is not None or review_model is not None:
+        if not measure_calls or (primary_model and provider != "opencode") or (review_model and reviewer != "opencode"):
+            raise WorkflowError("OpenCode 측정에 사용할 모델을 확인해 주세요.")
+        for model in (primary_model, review_model):
+            if model is not None:
+                runner_defaults.checked_id(model)
+    pair = provider == reviewer == "opencode" and primary_model and review_model and primary_model != review_model
+    if reviewer == provider and not pair:
         raise WorkflowError("독립 검토에는 첫 번째와 다른 공급자를 지정하세요.")
     root = Path(project or config["project"]).expanduser()
     if project is not None and project_key(root) != project_key(config["project"]):
@@ -90,12 +97,11 @@ def recommend(home, profile, criteria, *, project=None, base=None, provider=None
         decision = {"reviewer": None, "basis": "no_groups", "reason": "선택 가능한 검사 묶음이 없습니다.", "evidence": None}
     second = decision["reviewer"]
     providers = [p for p in (provider, second) if p and groups]
-    oc_model = None
-    if "opencode" in providers:
-        if defaults["owner"] == "opencode":
-            oc_model = defaults["model"]
-        if config["owner"] == "opencode":
-            oc_model = config.get("execution", {}).get("models", {}).get("implement", oc_model)
+    selected = {"primary": primary_model or runner_defaults.auxiliary_model(defaults, config, "implement"),
+                "review": review_model or runner_defaults.auxiliary_model(defaults, config, "review")}
+    for role, name in zip(("primary", "review"), providers):
+        runner_defaults.check_model(defaults, name, selected[role])
+    oc_model = (selected["primary" if provider == "opencode" else "review"] if "opencode" in providers else None)
     report = {
         "kind": REPORT_KIND, "version": 1, "profile": profile, "profile_digest": record["digest"],
         "input_digest": hashlib.sha256(json.dumps(packet, sort_keys=True).encode()).hexdigest(),
@@ -118,12 +124,14 @@ def recommend(home, profile, criteria, *, project=None, base=None, provider=None
     answers = {}
     status = "complete"
     for role, name in zip(("primary", "review"), providers):
-        call = {"calls": 0, "models_reported": []}
+        model = selected[role] if name == "opencode" else None
+        runner_defaults.check_call(home, name, model)
+        call = {"calls": 0, "models_reported": [], "requested_model": model}
         started = time.monotonic()
         try:
             options = {"call": call} if measure_calls else {}
-            if name == "opencode" and oc_model:
-                options["model"] = oc_model
+            if model:
+                options["model"] = model
             answers[role] = _ask(name, packet, timeout, **options)
         except WorkflowError as exc:
             if role == "primary" and not measure_calls:

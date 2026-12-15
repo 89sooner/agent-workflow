@@ -344,6 +344,10 @@ def create_task(store, task_id, project, goal, criteria, refs, checks, owner, re
                 "execution": {"recoveries": 1}}
         task.update(metadata or {})
         baseline["protected_paths"] = protected_snapshot(project, (task.get("project_config") or {}).get("forbidden_paths", []))
+        from .runner_defaults import check_task
+        from .review_evidence import capture
+        check_task(store, task)
+        capture(store, task)
         store.save(task, "created", create=True)
         return task
 
@@ -384,7 +388,9 @@ def ready_for_completion(task, current):
 
 
 def complete(store, task):
+    from .runner_defaults import check_task
     ensure_not_held(store, task)
+    check_task(store, task)
     from .policy import scope_check
     scope_check(task)
     current = snapshot(task["project"])
