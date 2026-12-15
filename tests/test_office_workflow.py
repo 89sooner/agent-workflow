@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import test_opencode_runner as fixture
-from agent_workflow import profiles
+from agent_workflow import cli, profiles
 from agent_workflow.check_advisor import recommend
 from agent_workflow.check_measurement import measure as measure_checks
 from agent_workflow.core import WorkflowError, git, snapshot
@@ -73,6 +73,20 @@ class OfficeTests(unittest.TestCase):
         self.assertIn("배포 후 상태 검사", report["headline"])
         self.assertIn("병합을 확인했어요", report["details"][2])
         self.assertIn("배포를 적용했어요", report["details"][2])
+
+    def test_tty_shows_the_human_summary_while_automation_keeps_json(self):
+        self.office()
+        self.call("create", "TTY", *self.options)
+        self.call("check", "TTY")
+        arguments = ["--home", str(self.store.home), "check", "TTY"]
+        args = cli.parser().parse_args(arguments)
+        with patch.object(sys.stdout, "isatty", return_value=True):
+            summary = cli._terminal_report(args)
+            self.assertIn("검사 명령 1개를 통과했어요", summary)
+            self.assertIn("검토자가", summary)
+            self.assertIsNone(cli._terminal_report(cli.parser().parse_args(["--json", *arguments])))
+        with patch.object(sys.stdout, "isatty", return_value=False):
+            self.assertIsNone(cli._terminal_report(args))
 
     def test_failed_check_points_to_log_without_printing_arguments(self):
         self.office()

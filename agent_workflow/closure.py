@@ -114,6 +114,7 @@ def worklog(store, task, view):
     lines += ["- " + report["details"][0], "- " + report["details"][1],
               "", "## 이슈 / 미해결", "- " + plain(task.get("blocker") or (task.get("release") or {}).get("error") or "없음"),
               "", "## 후속 작업", "- " + plain(report["next"]), "", "## 참고 / 링크",
+              "- 인계에 기록된 다음 단계 · " + plain(view["resume_packet"]["next_action"]["text"]),
               "- 근거: `" + str(store.directory(task["id"]) / "handoff/state.json") + "`", "", "## 작업 흐름도", "```mermaid", "flowchart TD",
               '    A["작업 등록"] --> B["현재 변경 확인"]', '    B --> C["검사 기록 확인"]',
               '    C --> D["리뷰 기록 확인"]', f'    D --> E["결과: {status}"]', "```", "", "## 요약",

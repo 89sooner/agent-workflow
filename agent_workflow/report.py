@@ -13,7 +13,7 @@ _FAILURES = {
 }
 _NEXT = {
     "held": "잠시 보류한 이유를 확인하고 준비되면 보류를 풀어 주세요.",
-    "review": "이제 별도 세션에서 변경 내용을 검토할 차례예요.",
+    "review": "이제 검토자가 변경 내용을 확인할 차례예요.",
     "recheck": "코드와 검사 환경을 확인하고 등록한 검사를 다시 실행해 주세요.",
     "reassess": "리뷰가 끝난 뒤 코드나 검사 환경이 달라졌어요. 바뀐 부분을 확인하고 다시 검토해 주세요.",
     "verify_partial": "도중에 멈췄지만 수정한 파일은 남아 있어요. 남은 변경부터 검사하고 리뷰할 수 있어요.",
@@ -31,7 +31,7 @@ _NEXT = {
     "deploy": "배포 대상과 버전을 확인한 뒤 배포를 이어갈 수 있어요.",
     "health": "배포한 버전이 정상적으로 동작하는지 상태 검사를 진행해 주세요.",
     "checkpoint": "마지막으로 저장한 작업 메모에서 다음 단계를 확인해 주세요.",
-    "complete": "추가로 진행할 단계가 없어요.",
+    "complete": "지금은 따로 하실 일이 없어요.",
 }
 _STAGES = {"implementing": "코드 수정 단계예요.", "checking": "검사 단계예요.",
            "reviewing": "독립 리뷰 단계예요.", "needs_review": "리뷰를 기다리고 있어요.",
@@ -103,7 +103,8 @@ def build(task, view):
     verify = task.get("verification") or {}
     results = verify.get("results") or []
     if current and verify.get("passed"):
-        checks = f"등록한 검사 명령 {len(results)}개가 모두 통과했어요." if results else "등록한 검사를 통과했어요."
+        checks = (f"등록한 검사 명령 {len(results)}개를 모두 통과했어요." if len(results) > 1
+                  else "등록한 검사 명령 1개를 통과했어요." if results else "등록한 검사를 통과했어요.")
     elif current:
         failed = [str(i) for i, r in enumerate(results, 1) if r.get("exit_code") != 0 or r.get("timed_out")]
         if failed:
@@ -115,7 +116,7 @@ def build(task, view):
             if action == "inspect_blocker" and not task.get("hold"):
                 next_step = _NEXT["recheck"]
     elif verify:
-        checks = "이전 검사 결과가 현재 코드에도 유효한지 확인이 필요해요."
+        checks = "코드나 검사 환경이 달라졌는지 다시 확인해 주세요."
     else:
         checks = "아직 확인된 검사 결과가 없어요."
     review = task.get("review") or {}
@@ -124,9 +125,6 @@ def build(task, view):
     elif "review" in evidence:
         audit = {"pass": "독립 리뷰를 통과했어요.", "changes_requested": "리뷰에서 수정을 요청했어요."}.get(
             review.get("verdict"), "리뷰를 마치려면 확인이 필요해요.")
-        count = (review.get("changes") or {}).get("files")
-        if count:
-            audit += f" 변경 파일 {count}개의 비교 자료를 준비했어요."
     else:
         audit = "현재 코드의 독립 리뷰는 아직 확인되지 않았어요."
     usage = task.get("usage") or {}
@@ -138,13 +136,16 @@ def build(task, view):
         paths = (review.get("changes") or {}).get("paths", [])
         names = {"added": "추가", "edited": "수정", "removed": "삭제"}
         if paths:
-            changes = [names[p["kind"]] + " " + p["path"] for p in paths[:4]]
+            changes = [p["path"] + " " + names[p["kind"]] for p in paths[:4]]
             rest = f" 외 {len(paths) - 4}개" if len(paths) > 4 else ""
-            notes.append("검토한 변경 · " + " · ".join(changes) + rest)
+            notes.append(f"검토한 파일 {len(paths)}개 · " + " · ".join(changes) + rest)
     if task.get("model_routes"):
         notes.append("일시적인 오류로 대체 모델을 선택했어요.")
     if usage.get("agent_calls"):
-        notes.append(f"모델을 {usage['agent_calls']}회 호출했어요. 기록된 실행 시간은 약 {round(usage.get('seconds', 0))}초예요.")
+        seconds = usage.get("seconds")
+        elapsed = (f" 실행에 약 {round(seconds)}초 걸렸어요." if seconds and seconds >= 1
+                   else " 실행에 1초도 걸리지 않았어요." if seconds else "")
+        notes.append(f"모델을 {usage['agent_calls']}번 호출했어요." + elapsed)
     return {"task_id": task["id"], "headline": headline, "goal": task["goal"], "details": notes,
             "next": next_step, "history": history, "next_models": {} if done else next_models(task)}
 
