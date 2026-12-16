@@ -134,10 +134,10 @@ def build(task, view):
         next_step = packet["next_action"]["text"]
     skills = task.get("skills") or {}
     if skills.get("items"):
-        notes.append("선택한 스킬 · " + ", ".join(item["name"] for item in skills["items"]))
+        notes.append("선택한 스킬 · " + ", ".join(item.get("title") or item["name"] for item in skills["items"]))
     if current:
         from .skill_results import summary
-        notes.extend(summary(results))
+        notes.extend(dict.fromkeys(summary(results)))
     if skills.get("suggested") and not skills.get("items") and not done:
         notes.append("추천 스킬 · " + ", ".join(skills["suggested"]))
     history = []

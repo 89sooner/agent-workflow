@@ -863,6 +863,9 @@ def main():
     try:
         result = dispatch(args)
         human = _terminal_report(args)
+        if args.command == "skills" and not args.machine_output and sys.stdout.isatty():
+            from .skills_cli import render
+            human = render(args.operation, result)
         print(human if human else result if isinstance(result, str) else encode(result))
         if args.command == "skills" and args.operation == "doctor" and result.get("healthy") is False:
             raise SystemExit(2)

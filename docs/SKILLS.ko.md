@@ -22,6 +22,7 @@ agent-workflow skills list
 ```bash
 agent-workflow skills suggest --profile service --goal '주문 API 호환성 확인' --criterion '경계값 검증'
 agent-workflow create ORDER-1 --profile service --goal '주문 API 호환성 확인' --criterion '경계값 검증' --skill api-review
+agent-workflow skills suggest --task ORDER-1
 agent-workflow skills add ORDER-1 edge-tests
 agent-workflow brief ORDER-1
 agent-workflow run ORDER-1
@@ -84,6 +85,8 @@ agent-workflow skills stats
 필요했던 이름 전체를 기록해요. 필요 없었다면 `--none`을 써요. 한 작업을 다시 평가하면 이전 평가를 교체해요. 누락·과잉 추천과 선택 수, 마지막 검사 영수증의 명령별 통과 수를 구분해요. 완료 후 명시적으로 확인한 조합은 같은 프로필·버전의 관련 후보 간 동점에만 반영해요. 권한이나 검사 요건은 바뀌지 않아요.
 
 ## 목록 제공자용 규약
+
+터미널에서는 짧은 안내가 나와요. `agent-workflow --json skills list`로 스크립트 경로와 버전, 필요한 도구를 포함한 전체 목록을 받을 수 있어요. 파이프로 넘길 때도 JSON을 유지해요.
 
 등록 경로 바로 아래에 `이름/SKILL.md`를 두고 YAML 첫머리의 `name`을 폴더와 맞춰요. 이름은 소문자로 시작하며 영문 소문자·숫자·하이픈·밑줄을 쓸 수 있어요. 본문이 1,800자를 넘으면 `workflow.json`에 요약 지침이 필요해요. 경로에 심볼릭 링크를 두지 마세요. 계약 버전이 달라지면 등록이 중단돼요.
 

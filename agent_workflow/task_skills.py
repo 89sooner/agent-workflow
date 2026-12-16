@@ -121,7 +121,7 @@ def plan(store, cfg, goal, criteria, requested=None, expected=None, profile=None
             raise WorkflowError(f"{name} 스킬을 사용할 수 없어요. 등록 경로와 허용 목록을 확인해 주세요.")
         if row["unavailable"]:
             raise WorkflowError(f"{name} · {row['unavailable']}")
-        items.append({key: row[key] for key in ("name", "digest", "group")})
+        items.append({key: row[key] for key in ("name", "title", "digest", "group")})
     if not items and (not available or info["mode"] == "manual"):
         return None
     return {"version": catalog.VERSION, "mode": info["mode"], "items": items, "suggested": info["suggested"],
@@ -152,12 +152,13 @@ def verified_entries(store, task):
             raise WorkflowError(f"{group} 검사는 스킬 선택으로 추가해 주세요. --skill {name}")
     if not _items(task):
         return []
-    config, policy, mode, allowed = _policy(store, task.get("project_config") or {})
+    config, _, mode, allowed = _policy(store, cfg)
     if not config["root"] or mode == "off":
         raise WorkflowError("이 작업의 스킬 사용이 중지됐어요. 원장 설정을 확인해 주세요.")
     root = Path(config["root"])
     project = Path(task["project"]).resolve()
-    if root.is_relative_to(project) or project.is_relative_to(root):
+    original = Path(cfg.get("project") or project).resolve()
+    if any(root.is_relative_to(p) or p.is_relative_to(root) for p in (project, original)):
         raise WorkflowError("작업 저장소와 스킬 폴더를 서로 분리해 주세요.")
     entries = catalog.discover(root)
     result = []

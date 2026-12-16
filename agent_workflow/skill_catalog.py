@@ -76,6 +76,8 @@ def _entry(folder, config, adapter):
         raise WorkflowError("auto와 reserved에는 true 또는 false를 지정해 주세요.")
     return {"name": name, "title": title, "guide": guide, "match": terms, "tools": tools,
             "missing": [program for program in tools if not shutil.which(program)],
+            "scripts": sorted(filename for filename in files if filename.startswith("scripts/")),
+            "uses": names(config.get("uses", [])),
             "auto": config.get("auto", False), "needs_guide": needs_guide,
             "reserved": needs_guide or name == "agent-workflow" or config.get("reserved", False),
             "digest": digest([VERSION, config, files, adapter])}
@@ -116,7 +118,7 @@ def _discover(root):
     # Pin the scripts of any declared helper too. References do not grant additional permissions.
     original = {n: e["digest"] for n, e in result.items()}
     for name, entry in result.items():
-        dependencies = names(metadata.get(name, {}).get("uses", []))
+        dependencies = entry["uses"]
         if set(dependencies) - result.keys() or name in dependencies:
             raise WorkflowError("uses에는 다른 스킬의 실제 이름을 지정해 주세요.")
         if dependencies:
@@ -132,8 +134,11 @@ def settings(store):
     return {"root": None, "mode": "off", "allow": [], "pins": {}, "follow": False}
 
 
-def save(store, config):
+def save(store, config, previous):
     with store.db:
+        store.db.execute("BEGIN IMMEDIATE")
+        if settings(store) != previous:
+            raise WorkflowError("다른 명령이 먼저 스킬 설정을 변경했어요. 목록을 확인하고 다시 시도해 주세요.")
         store.db.execute("CREATE TABLE IF NOT EXISTS skill_catalog(id INTEGER PRIMARY KEY CHECK(id=1),data TEXT NOT NULL)")
         store.db.execute("INSERT OR REPLACE INTO skill_catalog VALUES(1,?)", (encode(config),))
 
@@ -161,7 +166,8 @@ def _update_checkout(root):
 
 
 def configure(store, args):
-    config = settings(store)
+    previous = settings(store)
+    config = dict(previous)
     op = args.operation
     if op == "register":
         config = {"root": str(Path(args.path).expanduser().resolve()), "mode": args.mode,
@@ -172,7 +178,7 @@ def configure(store, args):
         raise WorkflowError("먼저 skills register로 스킬 폴더를 연결해 주세요.")
     if op == "set-mode" and args.mode == "off":
         config["mode"] = "off"
-        save(store, config)
+        save(store, config, previous)
         return {"mode": "off"}
     if op == "sync" and args.pull:
         _update_checkout(config["root"])
@@ -190,7 +196,7 @@ def configure(store, args):
         config["pins"] = {n: v["digest"] for n, v in entries.items()}
         config["allow"] = [n for n in config["allow"] if n in entries and not entries[n]["reserved"]]
     if op in ("register", "sync", "set-mode", "allow") or op == "scan" and args.apply:
-        save(store, config)
+        save(store, config, previous)
     stale = changes(config, entries)
     return {**{k: v for k, v in config.items() if k != "pins"}, "version": VERSION,
             "changes": delta, "pending": stale,
