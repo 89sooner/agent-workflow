@@ -132,3 +132,25 @@
     gap: 6px;
   }
 }
+.task-create-dialog .task-skills-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0;
+}
+.task-create-dialog .task-skill-options {
+  max-height: min(32vh, 260px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.task-create-dialog .task-skill-options label {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.task-create-dialog .task-skill-options strong { color: var(--accent); }
+.task-create-dialog .task-skill-options small { display: block; margin-top: 4px; }

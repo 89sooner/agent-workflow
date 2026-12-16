@@ -8,6 +8,7 @@
 
 | 필요한 결과 | 절차와 예제 |
 |---|---|
+| 스킬 등록·추천·실행·동기화 | [로컬 목록과 변경 승인](SKILLS.ko.md) |
 | ID 없이 작업 찾기·에이전트에게 넘기기 | [작업 후보와 다음 행동](USER_GUIDE.ko.md#pickup) · [공용 에이전트 스킬](../skills/agent-workflow/SKILL.md) |
 | 프로젝트별 지침으로 목표 등록·완료 | [프로필과 CLI](../profiles/README.md#project-goals) · [agent-workflow 자체 실행과 Katakuri 호환 검증](../pilots/p2-goal-mode/README.md) |
 | Katakuri 목표 등록·백그라운드 실행 | [화면에서 시작](KATAKURI_GOAL.ko.md#web) · [CLI로 시작](KATAKURI_GOAL.ko.md#cli) · [작업 범위에 맞는 프로필](../profiles/README.md) |

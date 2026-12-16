@@ -315,7 +315,7 @@ def registered_runner_profile(store, project):
 
 
 def start_registered(home, goal, project=".", criteria=None, *, checks=(), owner=None, reviewer=None,
-                     name=None, reviewer_name=None, check_groups=None, recommendation_id=None, isolate=None):
+                     name=None, reviewer_name=None, check_groups=None, recommendation_id=None, isolate=None, skills=None):
     home = state_home(home)
     project = project_root(project)
     key = project_key(project)
@@ -348,10 +348,10 @@ def start_registered(home, goal, project=".", criteria=None, *, checks=(), owner
             from .workspaces import create_from_profile
             task = create_from_profile(store, task_id, profile, goal, criteria, checks=checks, owner=owner,
                                        reviewer=reviewer, scope=record["scope"], check_groups=check_groups,
-                                       expected_project=project, recommendation_id=recommendation_id, isolate=isolate)
+                                       expected_project=project, recommendation_id=recommendation_id, isolate=isolate, skills=skills)
         else:
             task = runner_defaults.create_unprofiled(store, task_id, project, goal, criteria, [],
-                                                     list(checks), owner, reviewer, record["scope"])
+                                                     list(checks), owner, reviewer, record["scope"], skills=skills)
         if names:
             task["agent_names"] = names
             store.save(task, "agent_names_assigned", {"names": names})

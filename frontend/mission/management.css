@@ -182,3 +182,7 @@
   font-size: .85rem;
 }
 .mg-resume-command code { user-select: all; }
+.mg-skills { margin: 14px 0; padding: 12px 0; border-top: 1px solid var(--line); }
+.mg-skills div { display: flex; gap: 8px; margin: 8px 0; }
+.mg-skills select { flex: 1; min-width: 0; }
+.mg-skills small { color: var(--muted); }

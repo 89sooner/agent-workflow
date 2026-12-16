@@ -16,6 +16,8 @@ def check_context(task):
     value = {"commands": task["checks"], "services": config.get("services", []),
              "setup": config.get("setup", []), "criterion_checks": config.get("criterion_checks", {}),
              "inputs": inputs}
+    if task.get("skills", {}).get("items"):
+        value["skills"] = task["skills"]["items"]
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 

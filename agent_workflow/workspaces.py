@@ -11,7 +11,7 @@ from . import profiles, runner_defaults
 def create_from_profile(store, task_id, name, goal, criteria, refs=(), checks=(), owner=None,
                         reviewer=None, scope="지정 목표의 로컬 구현·검증", isolate=None, *, check_groups=None,
                         expected_project=None, recommendation_id=None, katakuri_goal=None, goal_mode=None,
-                        expected_profile_digest=None):
+                        expected_profile_digest=None, skills=None, skill_digest=None):
     if store.db.execute("SELECT 1 FROM tasks WHERE id=?", (task_id,)).fetchone():
         raise WorkflowError("이미 존재하는 작업 ID: " + task_id)
     record = profiles.get(store, name)
@@ -83,7 +83,7 @@ def create_from_profile(store, task_id, name, goal, criteria, refs=(), checks=()
                            [*cfg["refs"], *refs], plan["checks"], owner, reviewer, scope,
                            metadata={**goal_metadata, "profile": profile,
                                      "project_config": copy.deepcopy(cfg), "execution": execution, "workspace": workspace},
-                           before_snapshot=None if isolated else verify)
+                           before_snapshot=None if isolated else verify, skills=skills, skill_digest=skill_digest)
     except BaseException:
         # This tree was created by this call and has not run setup or an agent.
         if workspace["managed"] and not snapshot(project)["dirty"]:

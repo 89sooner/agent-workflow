@@ -129,6 +129,17 @@ def build(task, view):
         audit = "현재 코드의 독립 리뷰는 아직 확인되지 않았어요."
     usage = task.get("usage") or {}
     notes = [checks, audit, _release(task)]
+    if action == "inspect_skills":
+        headline = "선택한 스킬을 다시 확인해야 해요."
+        next_step = packet["next_action"]["text"]
+    skills = task.get("skills") or {}
+    if skills.get("items"):
+        notes.append("선택한 스킬 · " + ", ".join(item.get("title") or item["name"] for item in skills["items"]))
+    if current:
+        from .skill_results import summary
+        notes.extend(dict.fromkeys(summary(results)))
+    if skills.get("suggested") and not skills.get("items") and not done:
+        notes.append("추천 스킬 · " + ", ".join(skills["suggested"]))
     history = []
     for item in usage.get("observations", []):
         history.append({k: item.get(k) for k in ("role", "agent", "model", "observed_model", "seconds")})

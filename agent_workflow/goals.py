@@ -127,13 +127,14 @@ def read_coverage(answer, task):
 
 
 def create(store, ident, profile, objective, criteria, groups=None, token_limit=None, *, recommendation_id=None,
-           expected_profile_digest=None):
+           expected_profile_digest=None, skills=None, skill_digest=None):
     return _create(store, ident, profile, objective, criteria, groups, token_limit,
-                   recommendation_id=recommendation_id, task_kind="project", expected_profile_digest=expected_profile_digest)
+                   recommendation_id=recommendation_id, task_kind="project", expected_profile_digest=expected_profile_digest,
+                   skills=skills, skill_digest=skill_digest)
 
 
 def _create(store, ident, profile, objective, criteria, groups, token_limit, *, task_kind,
-            instrument=None, milestone=None, recommendation_id=None, expected_profile_digest=None):
+            instrument=None, milestone=None, recommendation_id=None, expected_profile_digest=None, skills=None, skill_digest=None):
     record = profiles.get(store, profile)
     if expected_profile_digest is not None and record["digest"] != expected_profile_digest:
         raise WorkflowError("프로필이 변경됐습니다. 새 작업 등록을 다시 열어 실행기를 확인하세요.")
@@ -176,7 +177,7 @@ def _create(store, ident, profile, objective, criteria, groups, token_limit, *, 
     return create_from_profile(
         store, ident, profile, objective, criteria, refs=[p for p in instructions if p not in cfg["refs"]],
         scope=scope, isolate=True, check_groups=groups, recommendation_id=recommendation_id,
-        expected_profile_digest=record["digest"], **metadata,
+        expected_profile_digest=record["digest"], skills=skills, skill_digest=skill_digest, **metadata,
     )
 
 
@@ -279,6 +280,7 @@ def status(task):
         "goal": task["goal"],
         "project": task["project"],
         "status": task["status"],
+        **({"skills": task["skills"]["items"]} if task.get("skills", {}).get("items") else {}),
         "kind": kind(task), "policy_version": rule["version"],
         "input_extensions": list(rule["input_extensions"]),
         **({"instrument": g["instrument"], "milestone": g["milestone"]} if kind(task) == "katakuri" else

@@ -191,9 +191,13 @@ def build_packet(task, current, flags, recovery, *, ledger=None):
     if recovery and recovery.get("reason") and recovery.get("action") not in {"complete", "finish", "review"}:
         note(recovery["reason"])
     action, text = _next(task, observed, flags, recovery, verified, verdict, bool(completed), unmet, remaining)
+    if flags.get("skill_error") and not task.get("hold"):
+        action, text = "inspect_skills", flags["skill_error"]
+        note(text)
     if task.get("hold"):
         note(task["hold"].get("reason"))
-    return {"version": 1, "task_id": task["id"], "revision": task.get("revision"),
+    return {"version": 1, "task_id": task["id"],
+            **({"skills": task["skills"]["items"]} if task.get("skills", {}).get("items") else {}), "revision": task.get("revision"),
             **({"ledger": str(ledger), "task_key": task_key(ledger, task["id"])} if ledger is not None else {}),
             "status": task.get("status"), "goal": task.get("goal"), "scope": task.get("scope"),
             "project": task.get("project"), "owner": task.get("owner"), "reviewer": reviewer,

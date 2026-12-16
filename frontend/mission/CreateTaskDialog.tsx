@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { configure, endpoint, get } from "./api";
+import { useTaskSkills } from "./TaskSkills";
 import "./create-dialog.css";
 
 type Props = {
@@ -11,6 +12,7 @@ type Props = {
   onCreated: (id: string) => void;
 };
 type Profile = {
+  skills_enabled?: boolean;
   runner_overrides?: string[];
   katakuri_goal_available?: boolean;
   goal_mode_available?: boolean;
@@ -21,6 +23,7 @@ type Profile = {
     owner: string;
     reviewer: string;
     check_groups?: Record<string, string[][]>;
+    skills?: { checks?: Record<string, string> };
     check_group_descriptions?: Record<string, string>;
     workspace?: { isolate?: boolean };
   };
@@ -628,9 +631,15 @@ function CreateForm({
     .filter(Boolean);
   useEffect(() => () => pending.current?.abort(), []);
 
+  const skills = useTaskSkills(selected?.skills_enabled ? {
+    profile: selected.name, profile_digest: selected.digest, goal: goal.trim(), criteria, isolate: persistentGoal || isolate,
+  } : null, token);
+  const bound = Object.values(selected?.config.skills?.checks || {});
+  const optionalGroups = Object.entries(selected?.config.check_groups || {}).filter(([n]) => !bound.includes(n));
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected || pending.current) return;
+    if (!selected || pending.current || skills.blocked) return;
     if (!goal.trim() || (!persistentGoal && !criteria.length)) {
       setError("작업 목표와 완료 조건을 입력하세요.");
       return;
@@ -672,6 +681,7 @@ function CreateForm({
             ? { max_reported_tokens: Number(tokenLimit) }
             : {}),
           check_groups: groups,
+          ...skills.fields,
           agent_names: {
             implement: ownerName.trim(),
             review: reviewerName.trim(),
@@ -703,6 +713,7 @@ function CreateForm({
           onChange={(event) => {
             const next = profiles.find((p) => p.name === event.target.value);
             setName(event.target.value);
+            skills.reset();
             setPersistentGoal(false);
             setOwnerOverride("");
             setReviewerOverride("");
@@ -849,6 +860,7 @@ function CreateForm({
               value={criteriaText}
               onChange={(e) => setCriteriaText(e.target.value)}
             />
+            {skills.picker}
             <RecentPicker
               key={JSON.stringify([selected.digest, name, pickerVersion])}
               profile={selected}
@@ -867,11 +879,11 @@ function CreateForm({
                 setError("");
               }}
             />
-            {Object.keys(selected.config.check_groups || {}).length > 0 && (
+            {optionalGroups.length > 0 && (
               <fieldset id="create-check-groups" className="create-group-set">
                 <legend>작업에 추가할 검사 묶음</legend>
                 <div id="check-group-options">
-                  {Object.entries(selected.config.check_groups || {}).map(
+                  {optionalGroups.map(
                     ([n, commands]) => (
                       <label key={n}>
                         <input
@@ -985,7 +997,7 @@ function CreateForm({
           type="submit"
           id="create-submit"
           className="connect-primary"
-          disabled={!selected || busy || savingDefaults}
+          disabled={!selected || busy || savingDefaults || skills.blocked}
         >
           {busy ? "등록 중…" : "작업 등록"}
         </button>

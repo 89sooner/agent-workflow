@@ -30,6 +30,13 @@ def main():
         home, project = Path(f["home"]), Path(f["project"])
         with closing(Store(home)) as store:
             init_queue(store)
+            from agent_workflow import cli
+            catalog = root / "catalog"
+            for name in ("oc-help", "more-help"):
+                (catalog / name).mkdir(parents=True)
+                (catalog / name / "SKILL.md").write_text(f"---\nname: {name}\n---\nCheck local values.")
+            (catalog / "workflow.json").write_text(json.dumps({"version": 1, "skills": {"oc-help": {"match": ["OpenCode"]}}}))
+            cli.dispatch(cli.parser().parse_args(["--home", str(home), "skills", "register", str(catalog)]))
             profiles.save(store, "fixture-project", {
                 "project": str(project), "checks": [[sys.executable, "-c", "print('base check')"]],
                 "check_groups": {"ui": [[sys.executable, "-c", "print('ui check')"]],

@@ -139,6 +139,19 @@ See [the operator guide](https://github.com/89sooner/agent-workflow/blob/main/do
   Report aggregate counts only. Keep prompts, paths and command arguments private.
 - Preserve explicitly requested full transcript exports, established handoff packs, and standardized Obsidian dailywork workflows.
 
+## Select methods for a task
+
+For version 0.6 or later, check `skills list` on the task's own ledger when the user
+asks to apply a method. Use `skills suggest --profile NAME --goal TEXT` to show
+relevant options, why they matched and which ones have a registered check group.
+Respect the configured mode. Suggestions do not authorize activation. For an
+explicit request use repeated `--skill NAME` at registration or `skills add ID NAME`
+on an idle task. Refresh the packet and recheck after a change. For a version
+mismatch report the change before `skills sync` and `skills refresh ID`.
+Do not change trust, download code or start another orchestration loop implicitly.
+Only the controller runs the registered checks. Report observed check results
+separately from guidance. See the [catalog guide](https://github.com/89sooner/agent-workflow/blob/main/docs/SKILLS.ko.md).
+
 ## Start or resume
 
 1. Use the lookup above. Use `show ID` in the selected ledger for referenced receipts.

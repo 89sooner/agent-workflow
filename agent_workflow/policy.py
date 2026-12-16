@@ -179,7 +179,9 @@ def window_limit(config, at=None):
 
 
 def preflight(store, task):
+    from .task_skills import verified_entries
     ensure_not_held(store, task)
+    verified_entries(store, task)
     for name in task.get("refs", []):
         if not Path(name).is_file():
             raise WorkflowError("참조 문서 없음: " + name)

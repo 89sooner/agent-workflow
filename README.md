@@ -19,6 +19,7 @@ Claude Code·Codex·OpenCode로 진행하는 Git 작업을 로컬 원장에 기�
 
 | 하려는 일 | 바로 시작하기 |
 |---|---|
+| 작업에 맞는 스킬을 선택하기 | [한 번 연결한 뒤 추천받고, 작업 중에 추가하는 방법](docs/SKILLS.ko.md) |
 | 회사에서 승인 모델과 대체 모델을 지정하고 첫 작업 시작하기 | [설정·점검·재개 순서](docs/OFFICE.ko.md) · [기존 설치 업데이트](https://github.com/89sooner/agent-workflow/issues/32) |
 | 이번 작업의 결과를 쉽게 읽기 | `agent-workflow report 작업ID` 또는 관제실의 **작업 요약**에서 현재 검사·리뷰와 다음 단계를 확인합니다. |
 | 회사에서 OpenCode를 기본 실행기로 사용하기 | `agent-workflow runner set opencode` 또는 **새 작업 등록 → 전역 기본 실행기**에서 한 번 설정합니다. 같은 원장의 새 작업이 OpenCode 구현과 별도 세션 리뷰를 사용합니다. 프로젝트에서 지정한 값이 우선합니다. [기존 프로필 일괄 전환과 모델 선택](docs/USER_GUIDE.ko.md#runner-defaults) |

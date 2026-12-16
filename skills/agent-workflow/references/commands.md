@@ -200,3 +200,19 @@ agent-workflow release-clear TASK_ID
 Batch pause stops future scheduling; already queued/running jobs use stop separately.
 Batch limits persist across restarts. A release can only be cleared before it starts.
 GitHub Enterprise requires an explicit matching `release-config --hostname HOST`.
+
+## Optional local skills (0.6+)
+
+```bash
+agent-workflow skills list
+agent-workflow skills doctor
+agent-workflow skills suggest --profile PROFILE --goal 'GOAL' --criterion 'ACCEPTANCE'
+agent-workflow start 'GOAL' --criterion 'ACCEPTANCE' --skill NAME
+agent-workflow skills add TASK_ID NAME
+agent-workflow skills scan
+agent-workflow skills stats
+```
+
+Use the target ledger. Selection accepts repeated `--skill` or `--no-skills`.
+The user controls registration, allowlists, version approval and expected feedback.
+A changed selection invalidates old verification and approval.

@@ -133,7 +133,7 @@ def validate(raw, *, defaults=None):
     cfg = copy.deepcopy(raw)
     keys(cfg, {"version", "project", "owner", "reviewer", "refs", "checks", "setup", "allowed_paths", "forbidden_paths",
                "execution", "workspace", "services", "blocked_windows", "exports", "notifications", "documents",
-               "check_groups", "check_group_descriptions", "base_check_description", "criterion_checks", "check_inputs",
+               "check_groups", "check_group_descriptions", "base_check_description", "criterion_checks", "check_inputs", "skills",
                "goal_mode"}, "profile")
     if type(cfg.get("version", 1)) is not int or cfg.get("version", 1) != 1:
         raise WorkflowError("지원하는 프로필 형식은 version 1입니다.")
@@ -167,6 +167,8 @@ def validate(raw, *, defaults=None):
         identifier(name)
         if not commands(checks, f"check_groups.{name}"):
             raise WorkflowError(f"check_groups.{name}에 검사 명령이 필요합니다.")
+    from .task_skills import validate_profile
+    validate_profile(cfg)
     descriptions = cfg.get("check_group_descriptions", {})
     if not isinstance(descriptions, dict) or set(descriptions) - groups.keys():
         raise WorkflowError("check_group_descriptions에는 등록된 검사 묶음 이름을 사용하세요.")

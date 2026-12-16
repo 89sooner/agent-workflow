@@ -141,7 +141,7 @@ def profile_roles(record, owner, reviewer):
 
 
 def create_unprofiled(store, task_id, project, goal, criteria, refs, checks, owner, reviewer, scope,
-                      *, use_connection=False):
+                      *, use_connection=False, skills=None):
     defaults = current(store)
     if use_connection and defaults["configured"]:
         from .connections import registered_runner_profile
@@ -153,12 +153,12 @@ def create_unprofiled(store, task_id, project, goal, criteria, refs, checks, own
             # A direct create never opts into setup commands or other profile actions.
             options = {k: execution[k] for k in ("models", "fallback_models") if execution.get(k)}
             return create_task(store, task_id, project, goal, criteria, refs, checks, owner, reviewer, scope,
-                               {"execution": {"recoveries": 1, **options}})
+                               {"execution": {"recoveries": 1, **options}}, skills=skills)
     owner, reviewer = roles(defaults, owner, reviewer)
     selected = models(defaults, owner, reviewer, {})
     alternatives = fallbacks(defaults, owner, reviewer, {}, selected)
     metadata = {"execution": {"recoveries": 1, "models": selected, "fallback_models": alternatives}} if selected else None
-    return create_task(store, task_id, project, goal, criteria, refs, checks, owner, reviewer, scope, metadata)
+    return create_task(store, task_id, project, goal, criteria, refs, checks, owner, reviewer, scope, metadata, skills=skills)
 
 
 def _legacy_candidate(record):

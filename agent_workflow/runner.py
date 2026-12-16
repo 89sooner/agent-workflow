@@ -100,6 +100,7 @@ def digest(value):
 
 def review_contract(task):
     return digest({**{key: task.get(key) for key in ("id", "project", "baseline", "goal", "criteria", "refs", "checks", "scope", "owner", "reviewer", "project_config")},
+                   **({"skills": task["skills"]["items"]} if task.get("skills", {}).get("items") else {}),
                    "refs_fingerprint": reference_fingerprint(task)})
 
 
@@ -200,6 +201,8 @@ Keep edits within the stated goal and allowed paths.
 {"" if planning else f"If required work is outside those paths, return {scope_error}. Identify the missing scope."}
 Return JSON that matches the supplied schema. {response_instruction}
 """
+    from .task_skills import instructions
+    text += instructions(task, state_home)
     if role == "review":
         text += """
 Do a read-only review. Do not modify project files.
@@ -378,11 +381,15 @@ def run_check_commands(store, task, timeout, lock_fd):
         with running(store, task, lock_fd):
             for i, argv in enumerate(task["checks"]):
                 ensure_not_held(store, task)
+                from .task_skills import verified_entries
+                verified_entries(store, task)
                 directory = store.directory(task["id"]) / "checks" / (uuid.uuid4().hex + f"-{i}")
                 step_timeout = min(timeout, window_limit(task.get("project_config") or {}))
                 result = managed_process(store, task, argv, task["project"], directory, step_timeout, lock_fd,
                                          env_extra=environment(task, directory), role="check")
                 result["argv"] = argv
+                from .skill_results import capture
+                capture(store, task, argv, directory, result)
                 criterion_checks.capture(task, i, directory, result)
                 result["artifacts"] = [str(p) for p in directory.iterdir() if p.is_file() and p.name not in {"stdout.log", "stderr.log", "process.json"}]
                 results.append(result)
@@ -445,6 +452,8 @@ def run_checks(store, task, timeout, lock_fd):
             results = run_check_commands(store, task, timeout, lock_fd)
             after = snapshot(task["project"])
     scope_check(task)
+    from .task_skills import verified_entries
+    verified_entries(store, task)
     after_refs = reference_fingerprint(task)
     after_context = local_recovery.check_context(task)
     changed = before["fingerprint"] != after["fingerprint"]
@@ -467,6 +476,8 @@ def run_checks(store, task, timeout, lock_fd):
 @traced("review")
 def record_review(store, task, result, fingerprint, reviewer, refs_fingerprint=None):
     ensure_not_held(store, task)
+    from .task_skills import verified_entries
+    verified_entries(store, task)
     result = validate_result(result, "review")
     if reviewer != task["reviewer"] or reviewer == task["owner"]:
         raise WorkflowError("등록된 독립 검토자와 일치하지 않습니다.")
