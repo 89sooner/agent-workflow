@@ -9,7 +9,8 @@ from unittest.mock import patch
 
 import test_workflow as fixtures
 from agent_workflow import cli
-from agent_workflow.closure import finalize
+from agent_workflow.closure import finalize, worklog_metadata
+from agent_workflow.task_observation import observe
 from agent_workflow.connections import task_key
 from agent_workflow.core import Store, WorkflowError, complete, create_task, set_hold
 from agent_workflow.runner import run_checks
@@ -137,6 +138,13 @@ class ResumeWorklogTests(unittest.TestCase):
             path.write_text(bad)
             self.assertEqual(self.read(*args)["worklog_comparison"]["status"], "unknown")
 
+    def test_ledger_key_does_not_invalidate_existing_exports(self):
+        task = self.task()
+        view = observe(task, self.store.home)
+        current = worklog_metadata(task, view)
+        self.assertEqual(view["resume_packet"].pop("task_key"), current["task_key"])
+        self.assertEqual(current, worklog_metadata(task, view))
+
     def test_task_export_and_unmanaged_note_are_distinct(self):
         folder = self.root / "dailywork"
         folder.mkdir()
@@ -156,6 +164,7 @@ class ResumeWorklogTests(unittest.TestCase):
         self.assertIn("verification_status: passed", text)
         self.assertIn("next_action: ", text)
         packet = self.read("resume-view", task["id"], "--worklog", path)
+        self.assertIn("task_key: " + json.dumps(packet["task_key"]), text)
         self.assertEqual(packet["worklog_comparison"]["status"], "match")
         self.assertEqual(packet["next_action"]["action"], "complete")
         note = self.read("close-session", "--project", self.project, "--summary", "메모", "--next", "검토")

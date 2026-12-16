@@ -10,7 +10,7 @@ agent-workflow --home LEDGER resume-view TASK_ID
 
 Use the first lookup for a general continuation. Use the second for an exact goal.
 Read `guidance` and inspect the matching task. Never interpret a lookup as an execution request.
-See the [pickup decision table](../../../docs/USER_GUIDE.ko.md#pickup).
+See the [pickup decision table](https://github.com/89sooner/agent-workflow/blob/main/docs/USER_GUIDE.ko.md#pickup).
 
 ## Prepare or compare a managed task
 
@@ -158,11 +158,11 @@ For an existing profile connection use `start --recommendation ID`. The task led
 Record actual human labels with `recommendation feedback TASK --expected-group GROUP` or `--expected-none`.
 Read `recommendation report --profile PROJECT` to compare measured outcomes and check times.
 Auto routing uses prior comparable labels when the cohort is large enough. Inspect `routing_decision` for the decision.
-An incomplete second pass returns exit 3. See the [cases](../../../docs/USE_CASES.ko.md) for evaluation and selection.
+An incomplete second pass returns exit 3. See the [cases](https://github.com/89sooner/agent-workflow/blob/main/docs/USE_CASES.ko.md) for evaluation and selection.
 
 ## Project profiles and v0.3 operations
 
-See [the current usage guide](../../../docs/AUTOMATION_V0.3.ko.md) for the JSON schema,
+See [the current usage guide](https://github.com/89sooner/agent-workflow/blob/main/docs/AUTOMATION_V0.3.ko.md) for the JSON schema,
 managed document blocks, service/browser fixtures, export boundaries, and model policies.
 
 ```bash

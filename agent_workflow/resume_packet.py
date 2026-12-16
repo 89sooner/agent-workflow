@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from . import goal_policy
 from . import criterion_checks
+from .connections import task_key
 from .local_recovery import needs_check_context
 
 
@@ -193,7 +194,7 @@ def build_packet(task, current, flags, recovery, *, ledger=None):
     if task.get("hold"):
         note(task["hold"].get("reason"))
     return {"version": 1, "task_id": task["id"], "revision": task.get("revision"),
-            **({"ledger": str(ledger)} if ledger is not None else {}),
+            **({"ledger": str(ledger), "task_key": task_key(ledger, task["id"])} if ledger is not None else {}),
             "status": task.get("status"), "goal": task.get("goal"), "scope": task.get("scope"),
             "project": task.get("project"), "owner": task.get("owner"), "reviewer": reviewer,
             "limits": {"allowed_paths": cfg.get("allowed_paths", []), "forbidden_paths": cfg.get("forbidden_paths", [])},

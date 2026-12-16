@@ -124,6 +124,8 @@ agent-workflow pickup --compact --goal '모바일에서 검사 결과 보기'
 다음 모델 세션은 작업 폴더에서 `agent-workflow pickup`을 실행하고 요청한 목표에 해당하는
 `registered_tasks[].resume_packet`을 읽는다. 작업 ID를 알면 아래 명령으로 그 작업만 조회한다.
 여러 원장에 같은 ID가 있을 때는 패킷의 `ledger`와 `task_id`를 함께 사용한다.
+`task_key`는 이 조합을 재개 정보와 인계 파일, 자동 생성 일지에서 대조할 때 쓰는 값이다.
+같은 `WP-001`이라도 원장이 다르면 키가 다르다. 원장을 옮겼거나 키가 다르면 먼저 원본을 확인한다.
 
 ```bash
 agent-workflow --home /path/to/ledger resume-view TASK-ID
@@ -138,6 +140,12 @@ agent-workflow --home /path/to/ledger show TASK-ID
 `handoff/state.json`과 `handoff/resume.txt`는 생성 시점의 사본이다. 파일을 받은 세션은
 `resume-view`를 다시 조회한다. 등록 작업의 현재 다음 행동은 패킷의 `next_action`에 있고,
 `close-session`으로 작성한 메모의 `next_action`은 작성 당시 제안이다.
+
+**같은 작업을 여러 곳에 적을 때** 승인한 WP에는 요구사항과 검증 근거의 위치를 남긴다.
+진행 상태와 완료 판단은 선택한 원장에서 관리한다. `finalize`가 내보낸 일지는 설정한 시간대의
+작업 생성일을 사용하므로 다음 날에도 기존 내보내기 경로를 먼저 확인한다. 자동 생성 파일은
+직접 수정하지 않는다. 인계 요청이 있으면 이 작업을 가리키고 결정 이유와 남은 위험을 보탠다.
+공유 범위 밖의 경로와 비공개 원장 내용은 생략한다.
 
 ### 재개 준비와 작업일지 대조
 

@@ -74,7 +74,8 @@ def worklog_metadata(task, view):
     packet = view["resume_packet"]
     evidence = {item["kind"] for item in packet["valid_evidence"]}
     # Two checks can have the same outcome while referring to different inputs.
-    context = {k: v for k, v in packet.items() if k not in {"revision", "ledger"}}
+    # Compare the ledger-scoped key separately, as in snapshots predating its inclusion in the packet.
+    context = {k: v for k, v in packet.items() if k not in {"revision", "ledger", "task_key"}}
     context.update(created_at=task["created_at"], blocker=task.get("blocker"))
     fields = {
         "type": "worklog",
