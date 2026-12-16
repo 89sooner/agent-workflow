@@ -37,7 +37,8 @@ def _ask(provider, packet, timeout, **options):
 
 
 def build_packet(config, criteria, root, base=None, *, candidate=None):
-    groups = config.get("check_groups", {})
+    bound = set(config.get("skills", {}).get("checks", {}).values())
+    groups = {n: cmds for n, cmds in config.get("check_groups", {}).items() if n not in bound}
     descriptions = config.get("check_group_descriptions", {})
     change = change_context(root, base=base, excluded_paths=config.get("forbidden_paths", ()), candidate=candidate)
     return {"criteria": [s.strip() for s in criteria], "change": change,
@@ -83,7 +84,8 @@ def recommend(home, profile, criteria, *, project=None, base=None, provider=None
     root = Path(project or config["project"]).expanduser()
     if project is not None and project_key(root) != project_key(config["project"]):
         raise WorkflowError("--project에는 등록된 프로젝트 또는 같은 Git 저장소의 작업 트리를 지정하세요.")
-    groups = config.get("check_groups", {})
+    bound = set(config.get("skills", {}).get("checks", {}).values())
+    groups = {n: cmds for n, cmds in config.get("check_groups", {}).items() if n not in bound}
     packet = build_packet(config, criteria, root, base, candidate=candidate)
     change = packet["change"]
     areas = sorted({path.partition("/")[0] if "/" in path else "." for path in change["paths"]})

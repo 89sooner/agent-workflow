@@ -96,6 +96,8 @@ def parser():
     p.add_argument("--version", action="version", version=__version__)
     p.add_argument("--home", help="상태 저장 경로 (기본 ~/.local/state/agent-workflow)")
     commands = p.add_subparsers(dest="command", required=True)
+    from . import skills_cli
+    skills_cli.register(commands)
     c = commands.add_parser("doctor", help="기본 점검과 선택한 모델 호출 시험")
     c.add_argument("--task", help="등록한 작업의 실행기·검사·권한 설정 확인")
     c.add_argument("--probe", action="store_true", help="프로젝트 내용 없이 지정한 OpenCode 모델마다 한 번 호출 (사용량 발생)")
@@ -125,6 +127,7 @@ def parser():
         c = commands.add_parser(name, help=description)
         actions = c.add_subparsers(dest="operation", required=True)
         sub = actions.add_parser("create")
+        skills_cli.selection(sub)
         sub.add_argument("id", nargs="?", help="생략하면 새 작업 ID 자동 생성")
         sub.add_argument("--profile", required=True)
         sub.add_argument("--goal", required=True)
@@ -254,6 +257,7 @@ def parser():
     c.add_argument("--scope", help="새 작업의 기본 허용 범위")
     c.add_argument("--registration-home", help="연결된 원장 중 새 작업을 등록할 경로")
     c = commands.add_parser("start", help="연결한 프로젝트에 작업 자동 ID 등록; 실행은 별도")
+    skills_cli.selection(c)
     c.add_argument("goal")
     c.add_argument("--isolate", action=argparse.BooleanOptionalAction, default=None)
     c.add_argument("--project", default=".")
@@ -273,6 +277,7 @@ def parser():
     c = commands.add_parser("browser-check", help="격리 HTTP 화면의 Playwright 수용 검사")
     c.add_argument("--file", type=Path, required=True)
     c = commands.add_parser("create", help="기존 WP/문서를 참조하는 작업 등록")
+    skills_cli.selection(c)
     c.add_argument("id", nargs="?", help="생략하면 새 작업 ID 자동 생성")
     c.add_argument("--project")
     c.add_argument("--profile", help="저장한 프로젝트 설정 사용")
@@ -416,6 +421,9 @@ def parser():
 
 
 def dispatch(args):
+    if args.command == "skills":
+        from . import skills_cli
+        return skills_cli.dispatch(args)
     from . import goal_policy
     if args.command == "runner" and args.operation == "show":
         return runner_defaults.show(args.home)
@@ -429,7 +437,7 @@ def dispatch(args):
             if args.operation == "create":
                 domain = {"instrument": args.instrument, "milestone": args.milestone} if args.command == "katakuri-goal" else {}
                 created = engine.create(store, args.id if args.id is not None else new_task_id(), args.profile, args.goal, args.criterion,
-                                        args.check_group, args.max_reported_tokens, **domain)
+                                        args.check_group, args.max_reported_tokens, skills=args.skills, **domain)
                 from .connections import resume_links
                 return {**engine.status(created), **resume_links(store.home, created["id"])}
             task = store.get(args.id)
@@ -573,7 +581,7 @@ def dispatch(args):
         return start_registered(args.home, args.goal, args.project, args.criterion,
                                 checks=[argv_from(x) for x in args.check], owner=args.owner,
                                 reviewer=args.reviewer, name=args.name, reviewer_name=args.reviewer_name,
-                                check_groups=args.check_group, recommendation_id=args.recommendation, isolate=args.isolate)
+                                check_groups=args.check_group, recommendation_id=args.recommendation, isolate=args.isolate, skills=args.skills)
     if args.command == "watch":
         from .connections import state_home
         from .server import serve
@@ -664,14 +672,14 @@ def dispatch(args):
                 task = create_from_profile(store, task_id, args.profile, args.goal, args.criterion,
                                            args.ref, [argv_from(x) for x in args.check], args.owner,
                                            args.reviewer, args.scope, args.isolate, check_groups=args.check_group,
-                                           recommendation_id=args.recommendation)
+                                           recommendation_id=args.recommendation, skills=args.skills)
             else:
                 if args.isolate:
                     raise WorkflowError("자동 worktree는 --profile과 함께 사용하세요.")
                 task = runner_defaults.create_unprofiled(
                     store, task_id, args.project or ".", args.goal, args.criterion,
                     args.ref, [argv_from(x) for x in args.check], args.owner, args.reviewer, args.scope,
-                    use_connection=True)
+                    use_connection=True, skills=args.skills)
             from .connections import resume_links
             return {**task, **resume_links(store.home, task_id)}
         task = store.get(args.id)
@@ -734,7 +742,8 @@ def dispatch(args):
                     "recovery": view["recovery"], "resume_packet": view["resume_packet"]}
         if args.command == "brief":
             if args.role == "implement":
-                return continuation(store, task)
+                from .task_skills import instructions
+                return continuation(store, task) + (instructions(task, store.home) if task["status"] != "completed" else "")
             return brief(task, args.role, state_home=store.home) + "\nJSON schema:\n" + encode(RESULT_SCHEMA)
         if args.command in ("run", "pipeline"):
             settings = task.get("execution") or {}
@@ -855,6 +864,8 @@ def main():
         result = dispatch(args)
         human = _terminal_report(args)
         print(human if human else result if isinstance(result, str) else encode(result))
+        if args.command == "skills" and args.operation == "doctor" and result.get("healthy") is False:
+            raise SystemExit(2)
         if args.command == "doctor" and result.get("issues"):
             raise SystemExit(2)
         if args.command == "recommend-checks" and result["status"] == "review_incomplete":

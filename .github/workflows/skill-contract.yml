@@ -1,0 +1,22 @@
+name: Skill catalog compatibility
+on:
+  repository_dispatch:
+    types: [skill_catalog_changed]
+  workflow_dispatch:
+
+# No checkout of the caller's repository. No payload, caller-provided ref or secret input.
+permissions:
+  contents: read
+concurrency:
+  group: skill-catalog-contract
+  cancel-in-progress: true
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the consumer with local fixtures
+        run: python3 -B -m unittest discover -s tests -p test_task_skills.py -v

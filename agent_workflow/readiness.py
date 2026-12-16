@@ -59,7 +59,9 @@ def assess(home, diagnostics, ident=None, probe=False):
         with closing(Store(home, read_only=True)) as store:
             task = store.get(ident)
             try:
+                from .task_skills import verified_entries
                 runner_defaults.check_task(store, task)
+                verified_entries(store, task)
                 window_limit(task.get("project_config") or {})
                 ensure_call_budget(task)
             except WorkflowError as exc:

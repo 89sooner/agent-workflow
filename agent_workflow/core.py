@@ -225,7 +225,11 @@ class Store:
         saved.pop("hold", None)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            if kind == "completed":
+            if kind == "skills_updated" and self.db.execute(
+                "SELECT 1 FROM jobs WHERE task_id=? AND status IN ('queued','running')", (task["id"],)
+            ).fetchone():
+                raise WorkflowError("실행 요청이 있어요. 대기 작업을 먼저 확인해 주세요.")
+            if kind in {"completed", "skills_updated"}:
                 ensure_not_held(self, task)
             if create:
                 try:
@@ -303,7 +307,7 @@ def clear_hold(store, task_id):
 
 
 def create_task(store, task_id, project, goal, criteria, refs, checks, owner, reviewer, scope, metadata=None, *,
-                before_snapshot=None):
+                before_snapshot=None, skills=None, skill_digest=None):
     if before_snapshot is None:
         store.directory(task_id)
     project = project_root(project)
@@ -343,6 +347,10 @@ def create_task(store, task_id, project, goal, criteria, refs, checks, owner, re
                 "last_run": None, "blocker": None, "completed_fingerprint": None,
                 "execution": {"recoveries": 1}}
         task.update(metadata or {})
+        from . import task_skills
+        task_skills.attach(task, task_skills.plan(store, task.get("project_config") or {}, goal, criteria, skills,
+                                                skill_digest, (task.get("profile") or {}).get("name"), project))
+        task_skills.verified_entries(store, task)
         baseline["protected_paths"] = protected_snapshot(project, (task.get("project_config") or {}).get("forbidden_paths", []))
         from .runner_defaults import check_task
         from .review_evidence import capture
@@ -391,6 +399,8 @@ def complete(store, task):
     from .runner_defaults import check_task
     ensure_not_held(store, task)
     check_task(store, task)
+    from .task_skills import verified_entries
+    verified_entries(store, task)
     from .policy import scope_check
     scope_check(task)
     current = snapshot(task["project"])

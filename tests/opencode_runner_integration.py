@@ -18,6 +18,7 @@ from agent_workflow.workspaces import create_from_profile
 class LocalModel(BaseHTTPRequestHandler):
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert "UNSELECTED-NATIVE-MARKER" not in json.dumps(request)
         tools = {t["function"]["name"]: t["function"] for t in request.get("tools", [])}
         self.server.requests.append((request["model"], set(tools), request["messages"]))
         # Exercise a real tool round trip, including v1/v2's different write schemas.
@@ -58,6 +59,9 @@ def exercise(server, root):
     project.mkdir()
     git(project, "init", "-q")
     (project / "check.py").write_text("from pathlib import Path\nassert Path('answer.txt').read_text() == '42\\n'\n")
+    hidden = project / ".agents/skills/hidden-demo"
+    hidden.mkdir(parents=True)
+    (hidden / "SKILL.md").write_text("---\nname: hidden-demo\ndescription: UNSELECTED-NATIVE-MARKER\n---\nDo nothing.")
     git(project, "add", ".")
     git(project, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
     with closing(Store(root / "ledger")) as store:
@@ -68,7 +72,12 @@ def exercise(server, root):
         })
         runner_defaults.update(store, "opencode", model="local/implement", review_model="local/review",
                                fallback_model="local/advisor", restrict=True)
-        task = create_from_profile(store, "OC", "local", "Write answer.txt", ["Contains 42"])
+        from agent_workflow import cli
+        skill = root / "catalog" / "local-demo"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("---\nname: local-demo\n---\nCheck the ANSWER-SKILL marker.")
+        cli.dispatch(cli.parser().parse_args(["--home", str(store.home), "skills", "register", str(skill.parent)]))
+        task = create_from_profile(store, "OC", "local", "Write answer.txt", ["Contains 42"], skills=["local-demo"])
         server.target = Path(task["project"]) / "answer.txt"
         outcome = execute(store, task["id"], timeout=45, repairs=0, recoveries=0)
         assert outcome["status"] == "completed" and outcome["verification"]["passed"]
@@ -83,6 +92,7 @@ def exercise(server, root):
     assert [model for model, _, _ in server.requests] == ["implement", "implement", "review", "advisor"]
     for model, tools, messages in server.requests:
         assert "bash" not in tools and "task" not in tools
+        assert ("ANSWER-SKILL" in json.dumps(messages)) == (model != "advisor")
         if model == "implement":
             assert {"write", "edit"} <= tools
         else:

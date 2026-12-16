@@ -2,9 +2,11 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { configure, endpoint, get, usePoll } from "./api";
 import { label, when } from "./model";
 import type { Execution } from "./types";
+import type { SkillOptions } from "./TaskSkills";
 import "./management.css";
 
 interface TaskRecord {
+  skills?: { items: { name: string }[] };
   id: string;
   revision?: number;
   attention?: boolean;
@@ -118,6 +120,7 @@ interface Recommendation {
   unnecessary_review_check_seconds?: number | null;
 }
 interface TaskDetail {
+  skill_options?: SkillOptions | null;
   report?: {
     headline: string;
     details: string[];
@@ -1054,6 +1057,8 @@ function TaskDetails({
   fresh: boolean;
 }) {
   const t = data.task;
+  const options = writable && fresh ? data.skill_options : null;
+  const available = options?.choices?.filter(c => !c.unavailable && !t.skills?.items.some(i => i.name === c.name)) ?? [];
   const goal = data.goal_mode ?? data.katakuri_goal;
   const flags = fresh ? data.freshness : undefined;
   const packet =
@@ -1095,6 +1100,28 @@ function TaskDetails({
             </details>
           )}
         </section>
+      )}
+      {options?.error && <p className="mg-attention">{options.error}</p>}
+      {options && available.length > 0 && (t.skills?.items.length ?? 0) < 8 && (
+        <form key={t.id + options.digest} className="mg-skills" onSubmit={(event) => {
+          event.preventDefault();
+          const name = String(new FormData(event.currentTarget).get("skill") || "");
+          if (!name || busy || pending || t.hold) return;
+          void mutate("/api/skills/add", { task_id: t.id, skills: [name], revision: t.revision,
+            skill_digest: options.digest }, "스킬을 추가했어요. 다시 검사한 뒤 결과를 확인해 주세요.");
+        }}>
+          <label htmlFor="add-skill">이 작업에 스킬 추가</label>
+          <div>
+            <select name="skill" id="add-skill" defaultValue="" required disabled={busy || pending || !!t.hold}>
+              <option value="" disabled>스킬을 선택하세요</option>
+              {available.map(c => <option key={c.name} value={c.name}>
+                {options.suggested.includes(c.name) ? "추천 · " : ""}{c.title} · {c.group ? "검사 " + c.group : "지침"}
+              </option>)}
+            </select>
+            <button type="submit" disabled={busy || pending || !!t.hold}>스킬 추가</button>
+          </div>
+          <small>등록된 필수 검사는 유지해요. 스킬을 추가하면 검사와 리뷰를 다시 받아야 해요.</small>
+        </form>
       )}
       {packet ? (
         <ResumeOverview packet={packet} task={t} />

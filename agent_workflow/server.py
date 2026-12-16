@@ -77,8 +77,11 @@ def registration_settings(store, read_only=False):
     registered = profiles.list_profiles(store)
     if read_only:
         return {"profiles": registered}
+    from .skill_catalog import settings
+    connected = settings(store)["mode"] != "off"
     return {"runner_defaults": runner_defaults.describe(store, registered),
-            "profiles": [{**p, "katakuri_goal_available": katakuri_goal.supported(p["config"]),
+            "profiles": [{**p, "skills_enabled": connected and p["config"].get("skills", {}).get("mode") != "off",
+                          "katakuri_goal_available": katakuri_goal.supported(p["config"]),
                           "goal_mode_available": goals.supported(p["config"])} for p in registered]}
 
 
@@ -329,7 +332,7 @@ def handler(home, token, *, read_only=False, observer=False):
                 if path.startswith("/api/tasks/"):
                     task = store.get(path.removeprefix("/api/tasks/"))
                     from .task_observation import observe
-                    view = observe(task, store.home)
+                    view = observe(task, store.home, check_skills=not effective_read_only)
                     problem = view["observed_git"].get("error")
                     observation = {"status": "unavailable", "reason": problem} if problem else {"status": "observed"}
                     has_events = store.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").fetchone()
@@ -341,7 +344,9 @@ def handler(home, token, *, read_only=False, observer=False):
                     from . import goals
                     progress = goals.status(task) if goals.state(task) is not None else None
                     from .connections import resume_links
-                    return self.response({"task": task, "goal_mode": progress, **resume_links(store.home, task["id"]),
+                    from . import task_skills
+                    skills = None if effective_read_only or task["status"] == "completed" else task_skills.options(store, task)
+                    return self.response({"task": task, "skill_options": skills, "goal_mode": progress, **resume_links(store.home, task["id"]),
                                           "katakuri_goal": progress if goals.kind(task) == "katakuri" else None, **view,
                                           "release_status": summarize_release(task), "report": human_report(task, view),
                                           "recommendation": task_summary(store, task),
@@ -418,6 +423,24 @@ def handler(home, token, *, read_only=False, observer=False):
                     return self.response(feedback(home, identifier(data.get("task_id")),
                                                   strings(data.get("expected_groups"), "expected_groups")))
                 store = Store(home)
+                if self.path == "/api/skills/preview":
+                    from . import profiles, task_skills
+                    profile = profiles.identifier(data.get("profile"))
+                    record = profiles.get(store, profile)
+                    if record["digest"] != data.get("profile_digest") or type(data.get("isolate")) is not bool:
+                        raise WorkflowError("프로젝트 설정과 작업 폴더를 다시 확인해 주세요.")
+                    cfg = record["config"]
+                    return self.response(task_skills.preview(
+                        store, cfg, data.get("goal"), data.get("criteria"), profile=profile,
+                        project=None if data["isolate"] else cfg["project"]))
+                if self.path == "/api/skills/add":
+                    from . import profiles, task_skills
+                    if (set(data) != {"task_id", "revision", "skills", "skill_digest"}
+                            or type(data["revision"]) is not int or not isinstance(data["skill_digest"], str)):
+                        raise WorkflowError("작업 상세에서 목록을 확인한 뒤 다시 선택해 주세요.")
+                    task = task_skills.change(store, profiles.identifier(data["task_id"]), data["skills"],
+                                              revision=data["revision"], expected=data["skill_digest"])
+                    return self.response({"task": task})
                 if self.path == "/api/runner":
                     from . import runner_defaults
                     if set(data) == {"reset"} and data["reset"] is True:
@@ -486,7 +509,7 @@ def handler(home, token, *, read_only=False, observer=False):
                         from . import goals, katakuri_goal
                         legacy = self.path == "/api/katakuri-goals"
                         fields = {"id", "profile", "profile_digest", "goal", "criteria", "isolate", "check_groups",
-                                  "max_reported_tokens", "agent_names", "recommendation_id"}
+                                  "max_reported_tokens", "agent_names", "recommendation_id", "skills", "skill_digest"}
                         if legacy:
                             fields.update(("instrument", "milestone"))
                         keys(data, fields, "목표 등록")
@@ -496,7 +519,8 @@ def handler(home, token, *, read_only=False, observer=False):
                         options = {key: data[key] for key in ("instrument", "milestone") if key in data}
                         task = engine.create(store, task_id, profile, goal, criteria, groups,
                                              data.get("max_reported_tokens"), recommendation_id=rec_id,
-                                             expected_profile_digest=data.get("profile_digest"), **options)
+                                             expected_profile_digest=data.get("profile_digest"), skills=data.get("skills"),
+                                             skill_digest=data.get("skill_digest"), **options)
                     else:
                         # A management client may choose another runner for an ordinary
                         # task, but cannot remove a profile's required review. Goals
@@ -507,7 +531,8 @@ def handler(home, token, *, read_only=False, observer=False):
                         task = create_from_profile(store, task_id, profile, goal, criteria, isolate=isolate,
                                                    owner=data.get("owner"), reviewer=data.get("reviewer"),
                                                    expected_profile_digest=data.get("profile_digest"),
-                                                   check_groups=groups, recommendation_id=rec_id)
+                                                   check_groups=groups, recommendation_id=rec_id,
+                                                   skills=data.get("skills"), skill_digest=data.get("skill_digest"))
                     names = {role: name.strip() for role, name in names.items() if name.strip()}
                     if names:
                         task["agent_names"] = names

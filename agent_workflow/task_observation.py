@@ -40,7 +40,7 @@ def freshness(task, current):
             "refs_fingerprint": refs}
 
 
-def observe(task, ledger, *, current=None):
+def observe(task, ledger, *, current=None, check_skills=True):
     """Use a supplied snapshot when lookup or execution already observed this worktree."""
     from .session_notes import _evidence_snapshot, read_only_git
 
@@ -55,6 +55,16 @@ def observe(task, ledger, *, current=None):
             else:
                 current = _evidence_snapshot(task["project"])
         flags = freshness(task, current) if current.get("fingerprint") and not current.get("archived") and not current.get("error") else {}
+        if check_skills and flags and task.get("skills", {}).get("items") and task["status"] != "completed":
+            from contextlib import closing
+            from .core import Store
+            from .task_skills import verified_entries
+            try:
+                with closing(Store(ledger, read_only=True)) as store:
+                    verified_entries(store, task)
+            except (WorkflowError, OSError) as exc:
+                flags.update(verification_is_current=False, review_is_current=False,
+                             check_context_is_current=False, skill_error=str(exc))
         recovery = diagnosis(task, current, read_git=read_only_git(), flags=flags)
     except (WorkflowError, OSError, subprocess.TimeoutExpired, RecursionError) as exc:
         current = {"error": str(exc)}
